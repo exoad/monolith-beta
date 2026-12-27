@@ -58,6 +58,8 @@ turn yourself off
 Part: add-ons, skills, notes or context, not loop or loader.<br>
 Prime: Prime Agent. 26 December 2026</sub>
 
+<sub>⚠︎ <b>CAUTION:</b> Agent may self-improve, but may also self-lobotomize.</sub>
+
 </div>
 
 ## Commands
