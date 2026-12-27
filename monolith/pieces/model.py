@@ -5,7 +5,7 @@ import json, os, queue, re, socket, threading, time, urllib.error, urllib.reques
 class ModelError(Exception):
     expected = True
     too_long = passing = broken = False
-    word = ""  # what it is, as meaning() says it
+    word, wait = "", None  # what it is, as meaning() says it; the seconds that the server asks to wait
 
 
 def fail(text, too_long=False, passing=False, broken=False):
@@ -94,8 +94,8 @@ def explain(error, entry):
         except Exception:  # not JSON, or this broke off too
             pass
         said = str(said).strip()[:600]
-        long = error.code == 413 or bool(re.search(
-            r"context.{0,20}(length|window|size)|too long|too many tokens|exceeds? .{0,30}context", said, re.I))
+        long = error.code != 429 and (error.code == 413 or bool(re.search(  # 429 is a limit for a minute, not for the chat
+            r"context.{0,20}(length|window|size)|too long|too many tokens|exceeds? .{0,30}context", said, re.I)))
         size = re.search(r"(?:maximum|max|limit)\D{0,40}(\d{4,})", said)
         if long and size:
             m.s.setdefault("limits", {})[entry["base_url"] + " " + entry["model"]] = int(size[1])
@@ -103,7 +103,8 @@ def explain(error, entry):
         plain += f" For another one, run {m.s['shipped'].parents[1] / 'setup'}." * (word == "key")
         problem = fail(f"{plain} The model server answered {error.code}: {said or error.reason}".strip(), long,
                        not long and word != "credit" and (error.code in (408, 429) or error.code >= 500))
-        problem.word = word
+        after = str((error.headers or {}).get("Retry-After") or "")
+        problem.word, problem.wait = word, float(after) if re.fullmatch(r"\d+(\.\d+)?", after) else None
         return problem
     if isinstance(error, urllib.error.URLError):
         problem = fail(f"The model server at {entry['base_url']} cannot be reached: {error.reason}", passing=True)

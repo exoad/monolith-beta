@@ -4,8 +4,9 @@ import time
 
 def reply(agent):
     """The model's next message. Too long means shorten. What may pass, such as a server that is still loading its model,
-    is tried again for a minute; anything else that goes wrong after a tool call, once."""
-    begun, waits, shortened, again, notice = time.monotonic(), [2, 4, 8, 16, 30], 0, False, None
+    is tried again for a minute; a limit for each minute, that others may use up too, for some minutes, as the server says;
+    anything else that goes wrong after a tool call, once."""
+    begun, waits, shortened, again, notice, turns = time.monotonic(), [2, 4, 8, 16, 30], 0, False, None, [10, 20, 40, 60, 60, 60]
     while True:
         problem, failed = m.piece("model").fail("The model gave an empty answer twice. Send a message to go on."), False
         try:
@@ -16,13 +17,16 @@ def reply(agent):
                 return message
         except Exception as error:
             problem, failed = error, True
-        passing = getattr(problem, "passing", False)
+        passing, busy, asked = getattr(problem, "passing", False), getattr(problem, "word", "") == "busy", getattr(problem, "wait", None) or 0
+        left = turns if busy else waits
         if getattr(problem, "too_long", False) and shortened < 2:
             shortened += 1
             m.compact(agent, hard=True)
-        elif passing and waits:
-            wait, why = waits.pop(0), str(problem).rstrip(". ") + "."
-            notice = notice or m.touch({"kind": "notice", "text": "", "error": True}, agent)
+        elif passing and left and asked <= 300:
+            wait, why = left.pop(0), str(problem).rstrip(". ") + "."
+            if busy:
+                wait, why = asked or wait, "Too many requests for the moment."
+            notice = notice or m.touch({"kind": "notice", "text": "", "error": not busy}, agent)
             until = time.monotonic() + wait
             while time.monotonic() < until and not agent["stop"]:
                 notice.update(why=why, text=f"{why} Trying again in {until - time.monotonic():.0f} seconds.")
@@ -74,4 +78,4 @@ def loop_step(agent):
     if not agent["child"]:
         m.session(agent)
     m.piece("circle").circles(agent)
-    return not agent["stop"] and bool(calls)
+    return not agent["stop"] and not m.s["quit"] and bool(calls)

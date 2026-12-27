@@ -29,6 +29,9 @@ REFUSED = {  # key: what a service says to it
     "old": (400, "The API key has expired.")}
 
 
+signal.signal(signal.SIGINT, signal.default_int_handler)  # a shell lets what it starts in the background ignore ctrl+c
+
+
 class Service:
     """A fake service. models: their ids; one with "notool" in it never calls, one with "effort" wants reasoning_effort none.
     keys None: it needs none. listing: "open" for everybody, "denied" for all."""

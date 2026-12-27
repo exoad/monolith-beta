@@ -1,7 +1,7 @@
 <h1 align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/logo-dark.svg"><img src="docs/logo-light.svg" width="340" alt="Monolith"></picture></h1>
 <p align="center"><b>The barebones, recursive agent harness for any domain.</b></p>
 <p align="center">We don't make features. We take them away. You add them.</p>
-<p align="center"><sub>Starts at about 360 KB · 71 pieces · 0 dependencies</sub></p>
+<p align="center"><sub>Starts at about 360 KB · 72 pieces · 0 dependencies</sub></p>
 <p align="center"><img src="docs/demo.gif" width="720" alt="One terminal changes itself, then many others, each different"></p>
 
 
@@ -33,8 +33,7 @@ In the chat:
 always answer in Dutch
 stop after 20 steps
 ask me before every git commit
-add a /diff command
-make yourself nord
+use the Nord colors
 turn yourself off
 ```
 

@@ -3,7 +3,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path[:0] = [str(ROOT), str(ROOT / "tests")]
-from fake_server import FakeServer
+from fake_server import FakeServer, rows
 
 
 def boot(home):
@@ -383,6 +383,70 @@ class Core(unittest.TestCase):
         asked = len(self.server.requests)
         self.play({"error": {"message": "bad key"}, "code": 401})
         self.assertEqual((asked, len(self.server.requests)), (4, 1))
+
+    def test_a_limit_for_each_minute(self):
+        """Two chats at once on one key: the server takes one request in two seconds, and says how long to wait."""
+        self.play("x")
+        lock, state, refused = threading.Lock(), {"until": 0.0}, []
+
+        def limited(answer):
+            def step(handler):
+                with lock:
+                    free = time.monotonic() >= state["until"]
+                    if free:
+                        state["until"] = time.monotonic() + 1.5
+                    else:
+                        self.server.steps.insert(0, step)
+                        refused.append(1)
+                if free:
+                    return rows({"choices": [{"delta": {"content": answer}}]})(handler)
+                text = json.dumps({"error": "Too many tokens consumed for API key. Tokens per Minute (actual/limit): 207366/200000."})
+                handler.send_response(429)
+                handler.send_header("Retry-After", "2")
+                handler.send_header("Content-Length", str(len(text)))
+                handler.end_headers()
+                handler.wfile.write(text.encode())
+            return step
+        self.server.steps = [limited("one"), limited("one")]
+        done = []
+        both = [threading.Thread(target=lambda: done.append(self.mono("run", "go"))) for _ in range(2)]
+        [t.start() for t in both], [t.join() for t in both]
+        self.assertEqual([(d.returncode, d.stdout) for d in done], [(0, "one\n")] * 2)
+        said = "".join(d.stderr for d in done)
+        self.assertRegex(said, r"^! Too many requests for the moment\. Trying again in [12] seconds\.\n$")
+        self.assertTrue(refused)
+        self.assertNotIn("shortened", said)
+        self.server.steps, agent = [limited("three")], self.m.new_agent()
+        state["until"] = time.monotonic() + 1
+        self.m.turn(agent, "go")
+        self.assertRegex([i["text"] for i in agent["items"] if i["kind"] == "notice"][0], r"moment\. It went on after [23] seconds")
+
+    def test_settings_are_never_lost(self):
+        self.play("x")
+        old = self.m.config()
+        _, tries = self.play(py("m.config({'model': 'check', 'models': {'check': {'base_url': 'http://check/v1', 'model': 'c'}}})"),
+                             py("m.config({'models': None})"), py("m.config({'models': {'f': None}})"), py("m.config({'model': ''})"), "ok")
+        self.assertEqual([t["ok"] for t in tries], [False] * 4)
+        now = self.m.config()
+        self.assertEqual((now["model"], list(now["models"])), ("f", ["f"]))
+        _, tries = self.play(py("m.config({'models': {'b': {'base_url': 'http://b/v1', 'model': 'b'}}, 'patience': 9})"), py("m.config({'models': {}})"),
+                             py("m.set_model('b')"), "ok")
+        self.assertEqual([t["ok"] for t in tries], [True] * 3)
+        now = self.m.config()
+        self.assertEqual((now["model"], sorted(now["models"]), now["patience"]), ("b", ["b", "f"], 9))
+        self.assertEqual(json.loads((self.home / "config.json.last").read_text())["model"], "f")
+        self.assertEqual(set(old["models"]), {"f"})
+
+    def test_the_agent_can_quit(self):
+        self.play("x")
+        self.server.steps = [py("print('bye')\nquit()"), "never"]
+        done = self.mono("run", "turn yourself off")
+        self.assertEqual((done.returncode, len(self.server.steps)), (0, 1), done.stderr)
+        last = max((self.home / "sessions").glob("*.jsonl"), key=lambda p: p.stat().st_mtime).read_text()
+        self.assertIn('"kind": "done"', last)
+        self.assertIn("bye", last)
+        self.server.steps = ["here"]
+        self.assertEqual(self.mono("run", "again").stdout, "here\n")
 
     def test_a_cut_answer_is_told_once(self):
         agent, _ = self.play(("length", "The files are a,"))
