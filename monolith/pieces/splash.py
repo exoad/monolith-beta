@@ -25,14 +25,19 @@ def splash(g=None, x=0, y=0, w=0, h=0):
         ui["splash"] = None
         return
     ui["dirty"] = ui["dirty"] or k != to
+    gone = (now - s["since"]) % (PASS + REST)
+    s["next"] = now + (0.08 if color and gone < PASS else PASS + REST - gone)  # between two lights nothing moves
     if items:
         if to:
             ui["zones"].clear()  # nobody clicks on what cannot be seen
-        veil(g[y:y + h], int(8 * max(0, 1 - 1.7 * k)) * 4)  # in eight steps, so that a full chat stays cheap
+        g[y:y + h] = map(list, g[y:y + h])  # the painted rows of the chat stay whole
+        n = int(8 * max(0, 1 - 1.7 * k)) * 4  # in eight steps, so that a full chat stays cheap
+        if n < 32:
+            veil(g[y:y + h], n)
         k = max(0, 1.7 * k - 0.7)
     name, gap = round(8 * k) * 4, " " * (w > 2 * len(NAME) + 4)
     at, row = x + (w - len(gap.join(NAME))) // 2, y + min(h - 2, len(g) // 3 - 2)  # it stays there when a question makes the page smaller
-    light = (now - s["since"]) % (PASS + REST) / PASS * (len(NAME) + 8) - 4 if color else -9
+    light = gone / PASS * (len(NAME) + 8) - 4 if color else -9
     for i, c in enumerate(NAME if name and h > 2 else ""):
         near = max(0, 1 - abs(i - light) / 4)
         n = round(4 * near * near * (3 - 2 * near)) * 8
@@ -57,5 +62,6 @@ def veil(rows, n):
         used = [i for i, cell in enumerate(row) if cell != blank]
         for i in range(used[0], used[-1] + 1) if used else ():  # with the spaces between words: one color for a whole line
             c, style, ground = row[i]
+            style = style.partition(" ")[2] if style.startswith("shimmer:") else style  # no light on a word that fades
             word, _, looks = style.partition(" ")
             row[i] = (c, fade(word, n) + " " * bool(looks) + looks, fade(ground, n) if ground != "base" else ground) if n else blank

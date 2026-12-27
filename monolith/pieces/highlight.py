@@ -52,8 +52,6 @@ def highlight(line, lang="python", base="text"):
         elif kind == "rest":
             depth += (t in "([{") - (t in ")]}")
             style = "soft"
-        if style == "side italic" and t[0] != "#" and lang in ("python", "py"):
-            style = base
         add(out, t, style)
         before = t if kind != "space" else before
     return out or [["", base]]

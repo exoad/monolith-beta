@@ -31,8 +31,6 @@ def share(entries):
 
 def news(it):
     """What came out so far, as colored lines."""
-    if it.get("shape") and not it.get("running"):  # never its repr
-        return m.piece("shape").columns(it["shape"]["rows"], 1000)
     lines = it.get("tail") or m.tail(it.get("output") or "", not it.get("running"))
     if lines:
         return [m.highlight(m.short(x), "output", "text") for x in lines[-ALONE:]]
@@ -42,10 +40,8 @@ def news(it):
 
 def kept(it, width):
     """The last rows of what a finished call gave; none when the row of its result says it all."""
-    found, lines = m.piece("mention").shape(it), m.tail(it.get("output") or "", True)
-    if found:
-        return m.piece("shape").columns(found["rows"], width)
-    return [cut(x, width) for x in news({"tail": [m.piece("short").cut(m.short(x), width) for x in lines[-KEPT:]]})] if len(lines) > 1 else []
+    lines = m.tail(it.get("output") or "", True)
+    return [m.highlight(m.piece("short").cut(m.short(x), width), "output", "text") for x in lines[-KEPT:]] if len(lines) > 1 else []
 
 
 def written(it):

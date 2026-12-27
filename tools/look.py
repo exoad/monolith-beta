@@ -6,7 +6,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 CHROME = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
 HARNESS = "[from the harness"
-SCREEN = ("transcript", "group", "entry", "mention", "thought", "window", "tail", "shape", "detail", "markdown", "highlight", "wrap", "cells", "short", "draw", "theme", "outcome")
+SCREEN = ("transcript", "group", "entry", "mention", "thought", "window", "tail", "detail", "markdown", "highlight", "wrap", "cells", "short", "draw", "theme", "outcome")
 NUMBERS, TEXTS = ("seconds", "started", "version"), ("kind", "text", "tool", "event", "call", "note", "code", "output", "result", "latest", "signature", "source")
 
 

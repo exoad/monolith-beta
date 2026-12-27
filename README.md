@@ -2,7 +2,7 @@
 <h1 align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/logo-dark.svg"><img src="docs/logo-light.svg" width="340" alt="Monolith"></picture></h1>
 <p align="center"><b>The barebones, recursive agent harness for any domain.</b></p>
 <p align="center">We don't make features. We take them away. You add them.</p>
-<p align="center"><sub>Starts at about 360 KB · 72 pieces · 0 dependencies</sub></p>
+<p align="center"><sub>Starts at about 350 KB · 70 pieces · 0 dependencies</sub></p>
 <p align="center"><img src="docs/demo.gif" width="720" alt="One terminal changes itself, then many others, each different"></p>
 
 
@@ -100,7 +100,7 @@ For a model:
 Beside `"models"`:
 
 - `"kept": [14, 5]`: copies for 14 days, up to 5 GB; `0` for none, deletes all
-- `"patience": 600`: seconds until code that only computes is stopped; `0` for never
+- `"patience": 600`: seconds until `mono run` stops code that only computes; `0` for never
 
 `MONOLITH_HOME`: another folder than `~/.monolith`.
 

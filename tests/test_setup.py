@@ -508,7 +508,6 @@ class Setup(unittest.TestCase):
             self.assertTrue(private(text), text)
         for text in ("cat keys.json", "ls ~/.monolith", "cat ~/.monolith/config.json", f"{self.store}/tools.json", "grep -r key ."):
             self.assertFalse(private(text), text)
-        self.assertEqual(m.piece("proof").clean("it said plainword!"), "it said …!")
         m.config({"models": {"a": {"base_url": "https://a.example/v1/", "model": "x"}, "b": {"base_url": "https://b.example/v1", "model": "x"},
                              "c": {"base_url": "https://a.example/v1", "model": "x", "key_env": "MY_KEY"}}})
         said = lambda name: m.piece("model").settings({"model": name})[1].get("Authorization")

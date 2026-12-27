@@ -53,10 +53,6 @@ def story():
     return out
 
 
-def shape_of(value):
-    return Pieces().shape(value)
-
-
 def flat(rows):
     return ["".join(s[0] for s in r["spans"]) for r in rows]
 
@@ -105,13 +101,13 @@ class Content(unittest.TestCase):
         return [x.rstrip() for x in flat(m.transcript(width))]
 
     def test_a_call_and_what_came_out(self):
-        m = self.chat(ran(0, 'sh("ls")', "", seconds=0.4, memory=860_000_000), ran(1, 'print(read("a.txt"))', "a\nb\nc", seconds=23))
-        self.assertEqual(self.texts(m), ['  sh("ls")  860 MB', "  └ None", "", '  read("a.txt")  23.0s', "  └ 3 lines"])
+        m = self.chat(ran(0, 'sh("ls")', "", seconds=0.4), ran(1, 'print(read("a.txt"))', "a\nb\nc", seconds=23))
+        self.assertEqual(self.texts(m), ['  sh("ls")', "  └ None", "", '  read("a.txt")  23.0s', "  └ 3 lines"])
         self.assertEqual({r["bg"] for r in m.transcript(72)}, {None})
 
     def test_mentions_are_data(self):
         m = Pieces()
-        for it, want in ((ran(1, "f()", "/tmp/x/song.m4a"), "song.m4a"), (ran(1, "f()", "", True, "{'bpm': 128}"), "{'bpm': 128}"), (ran(1, "f()", "{'bpm': 128, 'key': 'A'}"), "2 items"),
+        for it, want in ((ran(1, "f()", "/tmp/x/song.m4a"), "song.m4a"), (ran(1, "f()", "", True, "{'bpm': 128}"), "{'bpm': 128}"), (ran(1, "f()", "{'bpm': 128, 'key': 'A'}"), "{'bpm': 128, 'key': 'A'}"),
                          (ran(1, "f()", "a long sentence that explains it"), "a long sentence that explains it"), (ran(1, "f()", "", True, "done"), ""), (ran(1, "f()", "a\nb\n... 900 characters left out ...\nc\nd", lines=3000), "3000 lines, the middle was left out"),
                          (ran(1, "f()", "a\n\nb\n"), "3 lines"),
                          (ran(1, "f()", "Traceback (most recent call last):\n  File\nRuntimeError: it is broken", False, "it is broken"), "failed: it is broken"),
@@ -159,11 +155,9 @@ class Content(unittest.TestCase):
 
     def test_values_are_read_as_python(self):
         m = Pieces()
-        names = ["Moss Garden", "Paper Lanterns", "Night Ferry", "Cedar", "Slow Water"]
-        for value, want in (([f"/w/drive/slowwater/{n}.mp3" for n in names], "5 items"), (["/w/Slow Water.mp3"], "1 item"), ([], "0 items"), (["Done.\nTwo files.", "Done.\nTwo files."], "2 items"), (list(range(40)), "40 items"),
-                            ({str(i): "x" * 9 for i in range(9)}, "9 items")):
-            self.assertEqual(m.mention(ran(1, "f()", repr(value)))[0], want)
-        self.assertEqual(m.mention(ran(1, "f()", "['/w/a.mp3', '/w/Slow Water.mp3"))[0], "['/w/a.mp3', '/w/Slow Water.mp3")
+        for value, want in ((["/w/drive/slowwater/Cedar.mp3"] * 5, "5 items"), (["/w/Slow Water.mp3"], "['/w/Slow Water.mp3']"), ([], "[]"),
+                            (list(range(40)), "40 items"), ({str(i): "x" * 9 for i in range(9)}, "9 items")):
+            self.assertEqual(m.mention({**ran(1, "f()", repr(value)), "result": m.outcome(value)[1]})[0], want)
 
     def test_failures_say_the_real_reason(self):
         m = Pieces()
@@ -231,21 +225,27 @@ class Content(unittest.TestCase):
 
     def test_a_cut_path_keeps_its_end(self):
         far = [f"/private/tmp/one/very/long/way/to/some folder/that/nobody/can/see/all/of/{name}" for name in ("garden (1).md", "salary (1).csv")]
-        for value, output in ((far, repr(far)), (None, "\n".join(far))):
-            m = self.chat({**ran(0, "f()", output), "event": "used", "shape": Pieces().shape(value)})
-            for width in (60, 72):
-                said = self.texts(m, width)
-                self.assertTrue(said[1].endswith("/garden (1).md") and said[2].endswith("/salary (1).csv"), said)
+        m = self.chat({**ran(0, "f()", "\n".join(far)), "event": "used"})
+        for width in (60, 72):
+            said = self.texts(m, width)
+            self.assertTrue(said[1].endswith("/garden (1).md") and said[2].endswith("/salary (1).csv"), said)
 
     def test_numbers_without_noise_on_the_screen_only(self):
-        one = ran(0, "f()", "total: -8550.219999999998\nshare 0.3333333333333333 of 1234.5678901234 at 47.123456", memory=3_000_000)
+        one = ran(0, "f()", "total: -8550.219999999998\nshare 0.3333333333333333 of 1234.5678901234 at 47.123456")
         m = self.chat(one, ran(1, "g()", "17663.309999999998"))
         self.assertEqual(self.texts(m)[:2] + self.texts(m)[-1:], ["  f()  1.0s", "  └ 2 lines", "  └ 17663.31"])
         m.act(m.transcript(72)[1]["act"])
         self.assertEqual(self.texts(m)[2:4], ["    total: -8550.22", "    share 0.3333 of 1234.5679 at 47.123456"])
         self.assertIn("-8550.219999999998", one["output"])
-        rows = Pieces().piece("shape").columns([["Groceries", "-8550.219999999998"], ["Rent", "-1234.5"]], 60)
-        self.assertEqual(["".join(s[0] for s in r) for r in rows], ["Groceries  -8550.22", "Rent        -1234.5"])
+
+    def test_a_structure_is_plain_text(self):
+        value = [{"Name": name, "Amount": 12.5, "Note": "a long remark " * 9} for name in ("Anna", "Ben")]
+        m = self.chat({**ran(0, "clean()", repr(value)), "event": "used", "result": "2 items", "shape": {"rows": [["Anna"]], "count": 2, "word": "row"}})  # as an old chat has it
+        self.assertEqual(self.texts(m), ["  clean()  1.0s", "  └ 2 items"])
+        m.act(m.transcript(72)[1]["act"])
+        shown = self.texts(m)
+        self.assertLessEqual(max(map(len, shown)), 72)
+        self.assertIn("'Name':'Ben'", "".join(shown).replace(" ", ""))
 
     def test_held_back_runs_and_notes_do_not_show(self):
         m = self.chat(ran(0, 'sh("ls")', "a"), ran(1, 'sh("x")', "", False, "a third variant of the same command, not run"))
@@ -369,8 +369,8 @@ class Content(unittest.TestCase):
     def test_time_is_never_cut(self):
         for width in (30, 60, 72, 100):
             for text in ('f("a")', 'f("' + "long " * 60 + '")'):
-                line = self.texts(self.chat(ran(0, text, "x", seconds=754, memory=1.2e9)), width)[0]
-                self.assertTrue(line.endswith(")  12m 34s  1.2 GB"), line)
+                line = self.texts(self.chat(ran(0, text, "x", seconds=754)), width)[0]
+                self.assertTrue(line.endswith(")  12m 34s"), line)
                 self.assertLessEqual(len(line), width)
         rows = [self.texts(self.chat(ran(0, 'f("' + "long " * 60 + '")', "x", seconds=s)))[0].split("  ")[1] for s in (2, 23, 75)]
         self.assertEqual(len(set(rows)), 1)  # counting on does not move the call
@@ -721,63 +721,6 @@ class Content(unittest.TestCase):
         self.assertEqual(self.texts(m)[3:-1], before[3:-1])  # it ends: nothing moves
         m.s["agent"]["items"].append({"kind": "text", "text": "the end", "done": True, "n": 3})
         self.assertEqual(self.texts(m)[3:9], ["  │ line 37", "  │ line 38", "  │ line 39", "  └ 40 lines", "", "  the end"])
-
-    def test_a_structure_is_never_shown_as_its_repr(self):
-        import collections, dataclasses, datetime, decimal
-        shape = Pieces().shape
-
-        @dataclasses.dataclass
-        class Sale:
-            name: str
-            amount: float
-
-        class Strange(dict):
-            def __len__(self):
-                raise RuntimeError("no")
-
-            __repr__ = __str__ = __len__
-
-        class Silent:
-            __repr__ = __str__ = lambda self: 1 / 0
-        Point = collections.namedtuple("Point", "x y")
-        day, rows = datetime.date(2026, 12, 1), [{"n": i, "name": "Anna " * i, "none": None} for i in range(6)]
-        for value, words, cells in (
-                (rows, "6 rows", ["3", "Anna Anna Anna", ""]), ((rows, collections.OrderedDict(a=1), ["x"], "text"), "6 rows", ["3", "Anna Anna Anna", ""]),
-                (([], {"a": [1, 2], "b": {"c": 1}}), "2 items", ["a", "1, 2"]), (collections.OrderedDict(a=1.5), "1 item", ["a", "1.5"]), ([], "0 items", None),
-                (Sale("Ben", 7.0), "2 items", ["name", "Ben"]), ([Sale("Ben", 7.0)], "1 row", ["Ben", "7.0"]), (Point(1, 2), "2 items", ["x", "1"]),
-                ((("a", 1), ("b", 2)), "2 rows", ["a", "1"]), (("a", 2, day), "3 items", ["a"]), ({3}, "1 item", ["3"]), ({"k": 1}.items(), "1 row", ["k", "1"]),
-                ([day, decimal.Decimal("1.50")], "2 items", ["2026-12-01"]), ([Silent()], "1 item", ["Silent"]), (Silent(), "Silent", None), (iter([1]), "list_iterator", None)):
-            found = shape(value)
-            json.dumps(found)
-            self.assertEqual(Pieces().piece("shape").words(found), words)
-            self.assertEqual(found["rows"][0] if found["rows"] else None, cells, words)
-        for value in (None, "text", 7, 2.5, True, day, Strange(a=1)):
-            self.assertIsNone(shape(value))
-        begun, loop = time.monotonic(), []
-        loop.append(loop)
-        big = [[10 ** 100000] * 100000, "x" * 10 ** 7, {i: i for i in range(10 ** 6)}, loop]
-        self.assertLess(len(json.dumps(shape(big))), 1200)
-        self.assertLess(time.monotonic() - begun, 0.5)
-
-    def test_a_structure_in_the_chat(self):
-        rows = [{"Line": i, "Name": name, "Amount": amount, "Note": "a long remark that does not fit " * 3} for i, name, amount in ((2, "Anna", 12.5), (3, "Ben", 7.0), (4, "Clara; M.", 100.0))]
-        value = (rows, {"Anna": 10.0}, "raw\ntext")
-        m = self.chat(attempt(0, "clean", "", "3 items", output=repr(value), shape=Pieces().shape(value)))
-        for width in (76, 96):
-            shown = self.texts(m, width)
-            self.assertEqual([len(shown), shown[-1]], [5, "  └ 3 rows"])
-            self.assertTrue(shown[1].startswith("  │ 2  Anna        12.5  a long remark"), shown[1])
-            self.assertFalse([x for x in shown if "{" in x or len(x) > width])
-        m.act(m.transcript(96)[-1]["act"])
-        m.act(m.transcript(96)[-1]["act"]) if "more lines" in self.texts(m, 96)[-1] else None
-        shown = self.texts(m, 96)
-        self.assertLessEqual(max(map(len, shown)), 96)
-        self.assertTrue(any(x.strip() == "Anna: 10.0" for x in shown))
-        self.assertNotIn("\\n", "".join(shown))
-        old = "([{'Line': 2, 'Name': 'Anna'}, {'Line': 3, 'Name': 'Ben'}], OrderedDict({'Anna': 10.0}), Row(x=1), 'raw')"
-        for it, want in ((attempt(0, "clean", "", "3 items", output=old), "2 rows"), (ran(0, "clean('a')", old), "2 rows"), (ran(0, "f()", "[broken <obj>]"), "[broken <obj>]"),
-                         (ran(0, "f()", "{'a': 1}", shape=shape_of({"a": 1})), "1 item"), (ran(0, "f()", "<Foo object at 0x7f>", shape={"rows": [], "count": None, "word": "Foo"}), "Foo")):
-            self.assertEqual(self.texts(self.chat(it))[1:], ["  └ " + want])
 
     def script(self, n, note, output="ok", ok=True, result=None, **more):
         """A run of python that only its note tells apart."""

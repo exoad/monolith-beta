@@ -65,7 +65,7 @@ def fit(ui, rows, height):
     top = ui["top"]
     if pin:  # the row that was opened or closed stays where it is
         act, at, y = pin
-        places = [i for i, row in enumerate(rows) if row.get("act") == act or any(zone[2] == act for zone in row.get("zones") or ())]
+        places = [i for i, row in enumerate(rows) if row.get("act") == act]
         here = min(places, key=lambda i: abs(i - at), default=at)
         top, some = max(0, here - y), len(rows) - len(old)
         if some > 0 and here + min(4, some) >= top + height:  # it opened below the screen: the first of it comes into view

@@ -1,5 +1,5 @@
 """The command line."""
-import atexit, os, re, signal, sys, tempfile, threading, time, traceback
+import os, re, signal, sys, threading, time
 
 HELP = """mono                      open the screen
 mono run "PROMPT"         do one task and print the reply
@@ -15,6 +15,7 @@ mono remove NAME          remove a tool, or all changes of a shipped piece; mono
 
 def run(prompt, resume):
     """One task without the screen: work on stderr, the reply on stdout. What programs write there goes into the chat."""
+    import atexit, tempfile
     out, err, say, clean = m.s["tty_out"], os.dup(2), m.piece("main").say, m.piece("tail").clean
     log, m.s["log"] = tempfile.mkstemp(prefix="mono-")
     os.dup2(log, 1), os.dup2(log, 2), os.close(log)
@@ -117,6 +118,7 @@ def main():
     except Exception as error:
         said = str(error)
         if not getattr(error, "expected", False):
+            import traceback
             said = traceback.format_exc(limit=-4) + "\nmono --safe starts without changed pieces"
         os.write(m.s["tty_out"], f"\n{m.piece('tail').clean(said)}\n".encode("utf-8", "replace"))
         return 1

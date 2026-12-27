@@ -1,5 +1,6 @@
 """Finds, runs, changes and undoes every piece, itself included."""
-import builtins, functools, inspect, linecache, os, re, shutil, subprocess, sys, tempfile, threading, traceback
+import builtins, functools, linecache, os, re, sys, threading
+from importlib.machinery import SourceFileLoader
 from pathlib import Path
 
 
@@ -21,12 +22,27 @@ class Piece:
             raise AttributeError(f"piece {self.name} has no {attr}") from None
 
 
+class Live(dict):
+    """{name: the names inside that piece}. A shipped piece runs when it is first asked for: what is not used costs nothing.
+    No lock: the audit hook may be the first to ask."""
+
+    def __init__(self, m):
+        self.m = m
+
+    def __missing__(self, name):
+        s = self.m.s
+        if name not in s["source"]:
+            raise KeyError(name)
+        space = self.setdefault(name, self.m._build(name, s["source"][name], s["shipped"] / (name + ".py")))
+        self.m._handle(name)
+        return space
+
+
 class Monolith:
     def __getattr__(self, name):
         if name.startswith("__") or name == "s":
             raise AttributeError(name)
-        if name not in self.s["live"]:
-            raise AttributeError(f"there is no piece named {name!r}; m.pieces() lists them")
+        self._function(name)
         call = self.__dict__[name] = self._handle(name)
         return call
 
@@ -38,15 +54,16 @@ class Monolith:
                 return self._call(name, args, kwargs)
             call.__name__ = call.__qualname__ = name
             handles[name] = call
-        if name in self.s["live"]:
+        if name in self.s["live"]:  # it has run
             functools.update_wrapper(handles[name], self._function(name))
         handles[name].piece = name
         return handles[name]
 
     def _function(self, name):
-        if name not in self.s["live"]:
-            raise AttributeError(f"there is no piece named {name!r}")
-        return self.s["live"][name][name]
+        try:
+            return self.s["live"][name][name]
+        except KeyError:
+            raise AttributeError(f"there is no piece named {name!r}; m.pieces() lists them") from None
 
     def _stored(self, name):
         return self.s["home"] / "pieces" / (name + ".py")
@@ -60,11 +77,11 @@ class Monolith:
 
     def is_made(self, name):
         """True for a tool the agent made."""
-        return name in self.s["live"] and name not in self.s["base"]
+        return name in self.s["source"] and name not in self.s["base"]
 
     def is_tool(self, name):
         """True for what the agent's code calls by its bare name."""
-        return self.is_made(name) or name in self.s["live"] and bool(self.s["live"][name].get("TOOL"))
+        return name in self.s["bare"]
 
     def piece(self, name):
         """The names inside a piece: m.piece("sh").x"""
@@ -73,7 +90,7 @@ class Monolith:
     def pieces(self):
         """Every piece: name, doc, changed, made_by_agent, version."""
         out = []
-        for name in sorted(self.s["live"]):
+        for name in sorted(self.s["source"]):
             docs = [self._function(name).__doc__, self.s["live"][name].get("__doc__")]
             doc = next(filter(None, docs if self.is_tool(name) else docs[::-1]), "").strip()
             out.append({"name": name, "doc": doc.split("\n")[0], "changed": self._changed(name) or self._stored(name).exists(),
@@ -93,7 +110,7 @@ class Monolith:
 
     def _call(self, name, args, kwargs):
         fn, ran = self._function(name), self.s.get("ran", 0)
-        if self.is_tool(name):
+        if name in self.s["bare"]:
             if getattr(self.s["local"], "item", None) is None:
                 return fn(*args, **kwargs)
             return self.record(name, fn, args, kwargs)
@@ -108,7 +125,7 @@ class Monolith:
             if len(files) == 1:  # the arguments did not fit: that is the fault of whoever called
                 caller = sys._getframe(2).f_globals.get("__name__") or ""
                 own = caller == "__python__" or self.is_tool(caller.removeprefix("piece."))
-            same = name in self.s["live"] and self._function(name) is fn
+            same = name in self.s["source"] and self._function(name) is fn
             if getattr(error, "expected", False) or own or not same or not self._changed(name) \
                     or self.checking() or self.s["quit"]:
                 raise
@@ -130,10 +147,14 @@ class Monolith:
 
     def _build(self, name, source, path=None):
         space = {"m": self, "__name__": "piece." + name}
-        for other in self.s["bare"] | set(self.s["tools"]) if name not in self.s["base"] else ():
+        for other in self.s["bare"] if name not in self.s["base"] else ():
             if other != "m" and not hasattr(builtins, other):
                 space[other] = self._handle(other)
-        exec(compile(source, str(path or f"<piece {name}>"), "exec"), space)
+        if path and path.parent == self.s["shipped"] and path.read_text() == source:  # else an update came while this runs
+            code = SourceFileLoader(name, str(path)).get_code(name)  # compiled once, then kept in __pycache__
+        else:
+            code = compile(source, str(path or f"<piece {name}>"), "exec")
+        exec(code, space)
         if not callable(space.get(name)) or hasattr(space[name], "piece"):
             raise Refused(f"the code must define {name}(...)")
         return space
@@ -148,8 +169,13 @@ class Monolith:
         self._listed()
 
     def _listed(self):
-        """m.s["tools"] is the list of the agent's tools, for the screen."""
-        self.s["tools"] = sorted(set(self.s["live"]) - set(self.s["base"]))
+        """What follows from the sources: m.s["tools"], the agent's tools; "bare", all that its code calls by name; "changed",
+        the shipped pieces that are not as shipped. "edits" tells the screen that rows drawn before may look different now."""
+        base, source = self.s["base"], self.s["source"]
+        self.s["tools"] = sorted(set(source) - set(base))
+        self.s["bare"] = {name for name in source if name not in base or "\nTOOL = True\n" in source[name]}
+        self.s["changed"] = [name for name in base if self._changed(name)]
+        self.s["edits"] += 1
         self.s["version"] += 1
 
     def _write(self, path, text):
@@ -179,6 +205,7 @@ class Monolith:
 
     def _selfcheck(self, name, source):
         """Runs a whole small session with the candidate in a separate process and home."""
+        import shutil, subprocess, tempfile
         with tempfile.TemporaryDirectory() as folder:
             pieces = Path(folder) / "pieces"
             pieces.mkdir()
@@ -212,6 +239,7 @@ class Monolith:
             if check and check.co_varnames[:check.co_argcount] == ("m",):
                 space["check"](self)
             if name not in self.s["base"]:
+                import inspect
                 inspect.signature(space[name])  # annotations are read late, and the list of tools needs them
         except Refused:
             raise
@@ -251,7 +279,7 @@ class Monolith:
         with self.s["lock"]:
             stored, versions = self._stored(name), self.history(name)
             unused = stored.exists() and stored.read_text() != self.s["source"].get(name)
-            if name not in self.s["live"] and not versions and not unused:
+            if name not in self.s["source"] and not versions and not unused:
                 raise Refused(f"there is no piece named {name!r}")
             source = versions[-1].read_text() if versions else self.s["base"].get(name)
             if source == self.s["source"].get(name) and not unused:
@@ -292,16 +320,13 @@ class Monolith:
 
 def private_terminal(s):
     """Keep a private copy of the terminal; in screen mode nothing else can reach it."""
-    s["screen"] = not {"run", "pieces", "undo", "remove", "restore", "--selfcheck", "--help", "-h"} & set(sys.argv[1:])
-    if "MONOLITH_NOTE" in os.environ:
-        s["note"], s["parent"] = int(os.environ.pop("MONOLITH_NOTE")), os.getppid()
-        os.set_inheritable(s["note"], False)
-    elif s["screen"] and os.name == "posix":
-        exec((s["shipped"] / "term.py").read_text(), space := {})
-        space["parent"]()  # comes back only when there is no terminal
+    def failed(*error):
+        import traceback
+        os.write(s["tty_out"], "".join(traceback.format_exception(*error)).encode())
+    s.setdefault("screen", False)
     s["tty_in"], s["tty_out"] = os.dup(0), os.dup(1)
     s["log"] = s["home"] / "output.log" if s["screen"] else None
-    sys.excepthook = lambda *error: os.write(s["tty_out"], "".join(traceback.format_exception(*error)).encode())
+    sys.excepthook = failed
     null = os.open(os.devnull, os.O_RDONLY)
     os.dup2(null, 0), os.close(null)
     if s["screen"]:
@@ -324,7 +349,7 @@ def loader(m):
         m.__class__ = Monolith
         return
     private_terminal(s)
-    s.update(live={}, source={}, base={}, seen={}, skipped={}, bare=set(), tools=[], pending=[], version=0, count=0,
+    s.update(live=Live(m), source={}, base={}, seen={}, skipped={}, bare=set(), tools=[], pending=[], version=0, edits=0, count=0,
              lock=threading.RLock(), local=threading.local(), agent=None, quit=False)
     m.__class__ = Monolith
     try:
@@ -335,11 +360,9 @@ def loader(m):
 
 
 def load_all(m, s):
-    """Every shipped piece, or the stored version of it, and the tools the agent made."""
+    """The sources of all shipped pieces; then the changed ones and the agent's tools from the store, which run at once."""
     for path in sorted(s["shipped"].glob("*.py")):
-        s["base"][path.stem] = path.read_text()
-        if re.search(r"^TOOL = True", s["base"][path.stem], re.M):
-            s["bare"].add(path.stem)
+        s["base"][path.stem] = s["source"][path.stem] = s["seen"][path.stem] = path.read_text()
     stored = {p.stem: p for p in sorted((s["home"] / "pieces").glob("*.py"))}
     if "--safe" in sys.argv:
         off, tools = sorted(set(stored) & set(s["base"])), len(set(stored) - set(s["base"]))
@@ -348,19 +371,17 @@ def load_all(m, s):
                 [f"the changed {name}" for name in off] + [f"{tools} tool{'s' * (tools != 1)}"] * bool(tools))
                 + "." + (f" /undo {off[0]} takes a change back for good." if off else ""), False))
         stored = {}
-    s["bare"] |= set(stored) - set(s["base"])
-    for name in sorted(set(stored) | set(s["base"])):
-        for path in (stored.get(name), s["shipped"] / (name + ".py")):
-            if path is None or not path.exists():
-                continue
-            try:
-                if name == "loader" and str(path) != loader.__code__.co_filename:
-                    raise RuntimeError("it failed at the start; m.undo('loader') removes it")
-                source = s["seen"][name] = path.read_text()
-                s["live"][name], s["source"][name] = m._build(name, source, path), source
-                m._handle(name)
-                break
-            except Exception as error:
-                s["skipped"][name] = f"{type(error).__name__}: {error}"
-                s["pending"].append((f"The stored {name} was skipped ({s['skipped'][name]}).", True))
+    m._listed()
+    s["bare"] |= set(stored) - set(s["base"])  # a tool may use one that is loaded after it
+    for name, path in stored.items():
+        try:
+            if name == "loader" and str(path) != loader.__code__.co_filename:
+                raise RuntimeError("it failed at the start; m.undo('loader') removes it")
+            source = path.read_text()
+            s["live"][name], s["seen"][name] = m._build(name, source, path), source
+            s["source"][name] = source
+            m._handle(name)
+        except Exception as error:
+            s["skipped"][name] = f"{type(error).__name__}: {error}"
+            s["pending"].append((f"The stored {name} was skipped ({s['skipped'][name]}).", True))
     m._listed()

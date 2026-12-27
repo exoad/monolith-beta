@@ -32,7 +32,7 @@ def screens():
         return m
     text = {"kind": "text", "done": True, "text": "# Title\n\nSome **bold** `code` and [a link](https://a.example).\n\n| Name | Count |\n|---|---|\n| a | 12 |\n\n- one\n- two\n\n> quoted\n\n```python\n"
             "def f(a, b=1):\n    # why\n    return 'x' if a else None\n```"}
-    noisy = ran(0, "for a in range(3):\n    print(a)", "ERROR: no\nWARNING: old\nsaved /tmp/a.mp3 in 12 s\n{'a': 1}\nhttps://a.example/x\nOK", seconds=2, memory=5e7)
+    noisy = ran(0, "for a in range(3):\n    print(a)", "ERROR: no\nWARNING: old\nsaved /tmp/a.mp3 in 12 s\n{'a': 1}\nhttps://a.example/x\nOK", seconds=2)
     child = [ran(i, f'read("{i}.txt")', "a\nb") for i in range(7)]
     chat = [{"kind": "user", "text": "please"}, {"kind": "thought", "text": "Let me see.", "done": True, "seconds": 2.0}, noisy, ran(0, 'sh("ls -la | head")', "", False, "exit 1"),
             spawned(0, "count", numbered(child)), text]

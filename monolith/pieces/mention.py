@@ -33,26 +33,10 @@ def failed(result, text):
     return "failed: " + (result or m.piece("outcome").plain(text) or "it gave no reason")
 
 
-def shape(it):
-    """The structure that a call gave back; from an old chat, or when it was only printed, what its one line tells."""
-    calls, text = it.get("calls") or [], output(it)
-    found = it.get("shape") or (calls[0].get("shape") if len(calls) == 1 and not str(it.get("output") or "").strip() else None)
-    if found and (found["count"] is not None or len(lines(text)) < 2):
-        return found
-    said = lines(text)
-    if len(said) == 1 and said[0][:1] in tuple("[{(") and said[0][-1:] in tuple("]})"):
-        read = m.piece("shape").read(said[0])
-        return {**m.shape(read[0]), "rows": []} if read else None
-    return None
-
-
 def worked(it, result, text):
     changes = [d for d in [it.get("diff"), *(c.get("diff") for c in it.get("calls") or [])] if d]
     if changes:
         return f"+{sum(d['add'] for d in changes)} -{sum(d['del'] for d in changes)}"
-    found = shape(it)
-    if found and (it.get("event") == "used" or len(lines(text)) < 2):
-        return m.piece("shape").words(found)
     if 1 < len(lines(text)) < 6 and result and result == m.piece("outcome").plain(lines(text)[-1]):
         return result  # of a few lines the last one says more than their number
     if len(lines(text)) > 1:
@@ -61,6 +45,8 @@ def worked(it, result, text):
         said = [it] if str(it.get("output") or "").strip() else it.get("calls") or []
         count = sum(x.get("lines") or 0 for x in said)
         return (many(count, "line") if count else "many lines") + ", the middle was left out"
+    if re.fullmatch(r"\d+ items?", result):  # a long list or dict in one line: opened, it is there whole
+        return result
     value = (lines(text) or ["" if re.fullmatch(r"done|version \d+", result) else result])[0]
     if re.fullmatch(r"(?:(?:~|\.{0,2})?/[^\n]*|[^\s/]+(?:/[^\s/]+)+)\.\w{1,5}", value):
         return os.path.basename(value)  # a path: the name of the file says it

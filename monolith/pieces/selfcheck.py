@@ -45,8 +45,7 @@ def session_check():
     assert [i["kind"] for i in agent["items"][-2:]] == ["text", "done"] and not agent["busy"]
     assert agent["items"][-1]["files"][0]["path"] == "a.txt" and m.sessions()[0]["title"] == "check"
     assert m.new_agent(resume=agent["id"])["messages"] == agent["messages"], "the session did not come back"
-    if "compact" in m.s["live"]:
-        m.compact(agent)
+    m.compact(agent)
     m.save_draft("x")
     assert m.load_draft() == "x"
     m.edit("zz_check", "Checks.", "Checks more.")
@@ -66,8 +65,7 @@ def selfcheck():
             os.chdir(own)
             assert not m.s["skipped"], m.s["skipped"]
             session_check()
-            if "selfdraw" in m.s["live"]:
-                m.selfdraw()
+            m.selfdraw()
         except Exception:
             traceback.print_exc(limit=-6, file=sys.stderr)
             return 1

@@ -1,5 +1,5 @@
 """Talks to a chat completions server and streams the answer."""
-import json, os, queue, re, socket, threading, time, urllib.error, urllib.request
+import functools, json, os, queue, re, socket, ssl, threading, time, urllib.error, urllib.request
 
 
 class ModelError(Exception):
@@ -121,9 +121,20 @@ def cap(agent):
         return 12000
 
 
+@functools.cache
+def trust():
+    """The certificates of the system, read once: that takes time and some megabytes, which urllib would spend on every request."""
+    context = ssl.create_default_context()
+    context.set_alpn_protocols(["http/1.1"])
+    return context
+
+
 class Line(urllib.request.HTTPSHandler, urllib.request.HTTPHandler):
     """Keeps the socket, so that stopping can hang up: a small server goes on reading the prompt until then."""
     sock = None
+
+    def __init__(self):
+        super().__init__(context=trust())
 
     def do_open(self, kind, request, **more):
         def made(*args, **kwargs):

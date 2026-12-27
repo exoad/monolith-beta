@@ -5,8 +5,8 @@ import re
 import time
 
 # the look of a call, all in one place: the joint of the result, the line beside inner calls, the color of both for each
-# state, and the room that is kept for time and memory behind the call
-JOINT, SIDE, ROOM = "└ ", "│ ", 14
+# state, and the room that is kept for the time behind the call
+JOINT, SIDE, ROOM = "└ ", "│ ", 8
 LINES = {"error": "error", "warn": "warn"}  # failed, running or waiting; everything else is "border"
 KEEP, MANY = 3, 5  # an agent with more than MANY calls shows its last KEEP
 
@@ -133,19 +133,15 @@ def span(seconds):
 
 
 def cost(it):
-    """Time, and the memory it took at most, as spans."""
-    seconds, memory = it.get("seconds"), it.get("memory")
+    """The time it took, as spans."""
+    seconds = it.get("seconds")
     if it.get("running"):
         seconds = max(0.1, time.monotonic() - it["started"]) if it.get("started") else None
-    out = [[span(seconds), "side"]] if seconds and seconds >= 1 else []  # less says nothing
-    if memory and memory >= 500e6:
-        size = f"{memory / 1e9:.1f} GB" if memory >= 1e9 else f"{round(memory / 1e6)} MB"
-        out += [["  " if out else "", "side"], [size, "side"]]
-    return out
+    return [[span(seconds), "side"]] if seconds and seconds >= 1 else []  # less says nothing
 
 
 def line(before, what, act=None, bg=None):
-    return {"spans": [s for s in [*before, *what] if s[0]], "bg": bg, "act": act, "hot": act and act[-1]}
+    return {"spans": [s for s in [*before, *what] if s[0]], "bg": bg, "act": act}
 
 
 def number(count, words):
@@ -192,12 +188,7 @@ def result(one, width):
     text = m.piece("mention").output(it)
     if not text.strip() and not rows and not it.get("ok"):
         text = it.get("result")
-    lines = text.strip("\n").split("\n") if not one["text"].startswith("sh(") else []
-    if not any(m.piece("shape").read(x) for x in lines if len(lines) == 1 or m.cells(x) > width):
-        return rows + d.output(text, width)
-    for x in lines:  # a printed structure becomes rows
-        rows += (len(lines) == 1 or m.cells(x) > width) and m.piece("shape").pretty(x, width) or d.output(x, width)
-    return rows
+    return rows + d.output(text, width)
 
 
 def inner(one, width, before):
@@ -228,6 +219,7 @@ def ease(rows, one, tone):
         w["ended"] = time.monotonic()
     n = int((time.monotonic() - w["ended"]) / 0.35 * 32) if w.get("ended") else 32
     if n < 32:
+        m.s["ui"]["easing"] = True
         for r in rows:
             r["spans"] = [[s[0], f"mix:warn:{s[1].split()[0]}:{n} " + " ".join(s[1].split()[1:])] if s[0].strip() and s[1].split()[0] != "warn" else s for s in r["spans"]]
     return rows
@@ -281,7 +273,7 @@ def entry(one, width, before=(), place=None):
             it.get("event") == "used" or single(it.get("code") or "") and one["text"].partition("(")[0] in (m.s.get("tools") or ())):  # a tool that the agent made
         window = [line([*before, [SIDE, state]], s, ("open", out)) for s in m.piece("window").kept(it, room)]
 
-    # the call, with time and memory behind it; a long argument makes room for them, and for more digits while they count
+    # the call, with its time behind it; a long argument makes room for them, and for more digits while they count
     size = sum(m.cells(s[0]) for s in spent)
     left = max(8, room - 2 - max(size, ROOM if room > 40 else 0))
     code = source(one, room // 2 if place else left, room - 2)

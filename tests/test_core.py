@@ -261,23 +261,6 @@ class Core(unittest.TestCase):
                 self.assertIn(words, made["output"])
                 self.assertEqual(self.m.s["tools"], [])
 
-    @unittest.skipUnless(hasattr(sys, "monitoring"), "needs Python 3.12")
-    def test_what_only_failed_is_not_kept(self):
-        bad = "def count(x=1):\n    helper()\n    return int('a') if x == 1 else x\ndef helper():\n    return 1\n"
-        for way, steps, ok in [("only failed", [py(bad), py("count()"), py("count(1)")], False), ("caught", [py(bad + "try: count()\nexcept ValueError: print('no')")], False),
-                               ("defined again after it", [py(bad + "count()"), py(bad)], False), ("under another name", [py("def total():\n    return open('nowhere').read()\ntotal()")], False),
-                               ("worked once", [py(bad), py("count()"), py("count(2)"), py("count()")], True), ("the new one works", [py(bad + "count()"), py("def count(x=1):\n    return x\ncount()")], True),
-                               ("worked, the new one failed", [py("def count(x=1):\n    return x\ncount()"), py(bad + "count()")], False),
-                               ("not run at all", [py(bad)], True), ("only its helper ran", [py(bad + "helper()")], True)]:
-            with self.subTest(way):
-                made = self.kept(*steps)
-                self.assertEqual(made["ok"], ok, made["output"])
-                if ok:
-                    self.m.remove("count")
-                else:
-                    self.assertIn("Not kept: every run of count failed so far.", made["output"])
-                    self.assertEqual(self.m.s["tools"], [])
-
     def test_no_second_tool_for_one_job(self):
         _, tries = self.play(*make("count", "def count(x):\n    return str(x) + '_'"), keep("count"), keep("count_v2"), py("m.edit('count', '_', ' ')"), ("count", {"x": 1}), "ok")
         self.assertIn("what ran since then is not in it", tries[1]["output"])
@@ -325,16 +308,20 @@ class Core(unittest.TestCase):
         self.assertIn("dive_log_to_csv(x=1) is ready", self.kept(py("def dive_log_to_csv(x=1):\n    return 2"), name="dive-log-to-csv")["output"].replace("version 2", "ready"))
 
     def test_a_loop_that_never_ends(self):
-        self.m.s["patience"] = 1
+        self.play("x")
+        self.m.config({"patience": 1})
         spin = "def spin(n):\n    while n < 5:\n        pass\n"
         _, tries = self.play(py(spin + "spin(9)\nspin(1)"), keep("spin"), ("spin", {"n": 1}), py("try:\n    spin(1)\nexcept Exception:\n    pass"),
                              py("import time\ntime.sleep(2.5)\nsh('sleep 2')\n'waited'"), py(
-                                 "import time\nend = time.monotonic() + 2.5\nwhile time.monotonic() < end:\n    sum(range(200000)); print('.')\n'told'"),
-                             py("import time\nm.s['patience'] = 0\nend = time.monotonic() + 2.5\nwhile time.monotonic() < end: pass\n'long'"), "ok")
-        self.assertEqual([t["ok"] for t in tries], [False, True, False, False, True, True, True], [t["output"] for t in tries])
+                                 "import time\nend = time.monotonic() + 2.5\nwhile time.monotonic() < end:\n    sum(range(200000)); print('.')\n'told'"), "ok")
+        self.assertEqual([t["ok"] for t in tries], [False, True, False, False, True, True], [t["output"] for t in tries])
         for number in (0, 2, 3):
-            self.assertRegex(tries[number]["output"], r"It stood in spin, line [23]: (while n < 5:|pass)")
-        self.assertEqual(self.m.config().get("patience", 60), 60)
+            self.assertRegex(tries[number]["output"], r"line [23], in spin\n")
+            self.assertEqual(tries[number]["result"], "stopped, it did not come to an end")
+        self.m.s["screen"] = True  # there <Esc> does it, and nothing else
+        self.addCleanup(self.m.s.update, screen=False)
+        self.assertLess(self.stopped_after(py("while True: pass"), lambda a: a["items"] and time.monotonic() - a["started"] > 2.5), 2.5)
+        self.assertEqual(self.m.s["agent"]["items"][-2]["result"], "stopped")
 
     def test_nothing_is_refused_for_the_sake_of_a_tool(self):
         runs = [py(f"sh('python3 -c \"import sys; sys.exit(1)\" --client {c}')\nopen('f', 'w').write('{c}')") for c in "abcdefg"]
@@ -466,9 +453,9 @@ class Core(unittest.TestCase):
 
     def test_every_call_gets_its_result(self):
         agent, _ = self.play(make("hello", "def hello(x):\n    return x"), ("hello", {"x": 1}), "ok")
-        self.m.s["live"]["proof"]["use"] = lambda *a: 1 / 0
-        for damaged in ("[]", "null", '{"hello": 3}'):
-            (self.home / "tools.json").write_text(damaged)
+        self.m.s["live"]["attempt"]["fitted"] = lambda *a: 1 / 0
+        for old in ("[]", '{"hello": {"worked": {}, "failed": {"reason": "no"}}}'):  # an older version left it: nobody reads it
+            (self.home / "tools.json").write_text(old)
             self.play(("hello", {"x": 1}), "ok", agent=agent)
         calls = [c["id"] for x in agent["messages"] for c in x.get("tool_calls", [])]
         self.assertEqual(len(calls), len([x for x in agent["messages"] if x["role"] == "tool"]))
@@ -503,12 +490,6 @@ class Core(unittest.TestCase):
         other.define("conv", "def conv(x):\n    return 2\n")
         self.assertIn("return 1", other.history("conv")[-1].read_text())
         self.assertIn("return 2", (self.home / "pieces" / "conv.py").read_text())
-        code = ("import sys\nsys.path.insert(0, 'tests')\nfrom test_core import boot\nm = boot(sys.argv[1])\n"
-                "def add(rows):\n    rows.setdefault('n', {'uses': 0})['uses'] += 1\n"
-                "for _ in range(100):\n    m.piece('proof').book(add)")
-        both = [subprocess.Popen([sys.executable, "-c", code, str(self.home)], cwd=ROOT) for _ in range(2)]
-        self.assertEqual([p.wait() for p in both], [0, 0])
-        self.assertEqual(self.m.piece("proof").book()["n"]["uses"], 200)
 
     def test_safe_mode_keeps_what_is_stored(self):
         self.m.define("fetch", "def fetch(x):\n    return 'old'\n")
@@ -547,45 +528,6 @@ class Core(unittest.TestCase):
         """The description of a tool as the last request sent it."""
         return next(t["function"]["description"] for t in self.server.requests[-1]["tools"] if t["function"]["name"] == name)
 
-    def test_the_next_chat_knows_how_uses_ended(self):
-        Path("a.txt").write_text("1"), Path("b.txt").write_text("2")
-        self.play(make("total", "def total(path):\n    '''Sum.'''\n    return int(read(path))"), ("total", {"path": "a.txt"}),
-                  py("total('b.txt')"), py("total('none')"), "ok")
-        self.assertEqual(self.said(), "Sum.")  # a chat keeps the lines it began with
-        first = self.m.s["agent"]["id"]
-        self.play(("total", {"path": "b.txt"}), "ok")
-        self.assertEqual({self.said(), self.server.requests[0]["tools"][2]["function"]["description"]}, {
-            'Sum.\nLast failure, version 1: total("none"): No such file or directory: \'none\''})
-        row = self.m.piece("proof").book()["total"]
-        self.assertEqual((row["failed"]["session"], row["worked"]["session"]), (first, self.m.s["agent"]["id"]))
-        self.play("ok")
-        self.assertEqual(self.said(), "Sum.")  # the failure is older
-        for damaged in ('{"total": {"worked": 3}}', '{"total": {"worked": {}, "proof": 1}}', "[]"):
-            (self.home / "tools.json").write_text(damaged)
-            self.play("ok")
-            self.assertEqual(self.said(), "Sum.")
-
-    def test_a_stopped_use_is_not_a_failure(self):
-        self.play(make("nap", "def nap(x):\n    import time\n    time.sleep(x)"), ("nap", {"x": 0}), "ok")
-        before = self.m.piece("proof").book()
-        for step in (("nap", {"x": 30}), py("nap(30)")):
-            self.stopped_after(step, lambda a: any(i.get("running") for i in a["items"]))
-            self.assertEqual(self.m.piece("proof").book(), before)
-
-    def test_the_record_holds_no_secrets(self):
-        clean = self.m.piece("proof").clean
-        for text in ("https://bob:hunter2@host/x", "f({'password': 'hunter2 x'})", "f(\"--token hunter2\")", "?api_key=hunter2&a=1",
-                     "Authorization: Bearer hunter2x", "sk-hunter2-abcdefghijkl", "aB3" + "hunter2" * 4, "userPassword: hunter2"):
-            self.assertNotIn("hunter2", clean(text), text)
-        for text in ('count_tokens("a.txt", max_tokens=5)', 'song("aB3dE5fG7hJ", key="C minor")', 'sum_up("/Users/me/Reports2026/All-Of-December-2026.csv")',
-                     "https://a.example/watch?v=abc", "No such file or directory: 'none'"):
-            self.assertEqual(clean(text), text)
-        tool = "def login(user, password, token=None):\n    raise ValueError(f'{password} is wrong for {user}')"
-        self.play(make("login", tool), ("login", {"user": "bob", "password": "hunter2", "token": "hunter3"}), py("login('bob', 'hunter2')"), "ok")
-        self.assertNotIn("hunter", (self.home / "tools.json").read_text())
-        self.play("ok")
-        self.assertIn('Last failure, version 1: login("bob", "…"): … is wrong for bob', self.said("login"))
-
     def test_a_path_of_the_job_is_told(self):
         Path("bank").mkdir(), Path("bank/x.csv").write_text("1")
         cases = {f"read('{os.getcwd()}/bank/x.csv')": True, "read('bank/x.csv')": True, "read('bank' + '/x.csv')": True,
@@ -603,24 +545,9 @@ class Core(unittest.TestCase):
         self.assertIn("def total(path):", tries[1]["output"])
         self.assertIn("(command, timeout=120, cwd=None)", tries[1]["output"])
 
-    def test_time_and_memory(self):
-        eat = "import time; x = bytearray(60_000_000); time.sleep(1.4)"
-        code = (f"import subprocess, sys\nsh(sys.executable + ' -c \"{eat}\"')\n"
-                f"subprocess.run([sys.executable, '-c', {eat!r}])\nread('.')")
-        seen, touch = [], self.m._function("touch")
-
-        def spy(item=None, agent=None):
-            seen.extend(i.get("memory") for i in (self.m.s["agent"] or {"items": []})["items"] if i.get("running"))
-            return touch(item, agent)
-        self.m.s["live"]["touch"]["touch"] = spy
-        _, tries = self.play(py(code), py("1"), py("big = bytearray(b'1') * 90_000_000\nlen(big)"), "ok")
-        self.assertTrue(tries[0]["ok"], tries[0]["output"])
-        call = tries[0]["calls"][0]
-        self.assertTrue(1.3 < call["seconds"] < 4 and 60e6 < call["memory"] < 200e6, call)
-        self.assertIsNone(tries[0]["calls"][2]["memory"])
-        self.assertTrue(any(size and size > 60e6 for size in seen))  # while it ran
-        self.assertIsNone(tries[1]["memory"])
-        self.assertTrue(80e6 < tries[2]["memory"] < 130e6, tries[2]["memory"])
+    def test_time(self):
+        _, tries = self.play(py("sh('sleep 1.2')\nread('.')"), "ok")
+        self.assertTrue(1.1 < tries[0]["calls"][0]["seconds"] <= tries[0]["seconds"] < 4, tries[0])
 
     def test_failures_are_seen(self):
         for command, words in [("python3 -c 'print(\"ERROR: [tube] sw01xyz: Sign in. Use --cookies\")'", "Sign in"),
@@ -921,8 +848,8 @@ class Core(unittest.TestCase):
         self.assertEqual(run("m.edit('hello', 'return 1', 'return 2')\nm.undo('hello')\nm.save_draft('x')\nm.save_draft('y')")[1], [])
         home = str(self.home.resolve())
         os.symlink(home, "link")
-        for code in (f"os.remove('{home}/tools.json')", f"open('{home}/pieces/hello.py', 'w')", f"shutil.rmtree('{home}')",
-                     "os.remove('link/tools.json')", f"write('{home}/tools.json', '')", f"sh('rm -rf {home}')",
+        for code in (f"os.remove('{home}/draft.txt')", f"open('{home}/pieces/hello.py', 'w')", f"shutil.rmtree('{home}')",
+                     "os.remove('link/draft.txt')", f"write('{home}/draft.txt', '')", f"sh('rm -rf {home}')",
                      "sh('rm -rf ../*')"):
             with self.subTest(code=code):
                 agent["allowed"].clear()
@@ -1008,15 +935,6 @@ class Core(unittest.TestCase):
         self.assertEqual([t["calls"][-1]["call"] for t in (tries[0], tries[2])], ['changed("f.txt")'] * 2)
         done = agent["items"][-1]["files"]
         self.assertEqual([(f["path"], f["add"], f["del"]) for f in done], [("f.txt", 2, 1)])
-
-    def test_a_structure_keeps_its_shape_and_the_model_gets_all(self):
-        code = "from collections import OrderedDict\ndef rows(n):\n    return [{'n': i, 'of': n} for i in range(n)], OrderedDict(n=n)"
-        agent, tries = self.play(make("rows", code), ("rows", {"n": 9}), py("x = rows(2)"), py("iter([1])"), "ok")
-        self.assertEqual(tries[1]["shape"], {"rows": [["6", "9"], ["7", "9"], ["8", "9"]], "count": 9, "word": "row"})
-        self.assertEqual((tries[2]["shape"], tries[2]["calls"][0]["shape"]["count"]), (None, 2))
-        self.assertEqual([m for m in agent["messages"] if m["role"] == "tool"][2]["content"], repr(([{"n": i, "of": 9} for i in range(9)], __import__("collections").OrderedDict(n=9))))
-        self.assertEqual([self.m.mention(t)[0] for t in tries[1:]], ["9 rows", "2 rows", "list_iterator"])
-        self.assertIn(9, [(i.get("shape") or {}).get("count") for i in self.m.new_agent(resume=True)["items"]])
 
     def test_a_message_is_read_at_the_next_step(self):
         agent, tries = self.play(py("m.send('STOP, keep the docs')\nm.send('and say why')"), py("2"), "ok", text="clean up")

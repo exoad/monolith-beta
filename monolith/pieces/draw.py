@@ -1,10 +1,14 @@
 """Cells: a grid of (character, style, surface), and sending only the cells that changed."""
+import itertools
 import math
+import operator
 import os
-import time
+import re
 import unicodedata
 
-LOOKS = {"bold": "1", "italic": "3", "underline": "4", "reverse": "7"}
+SIMPLE = re.compile("[ -~·…─-▟]*")  # one column each
+SURE = re.compile("[ -~─-▟]*")  # and that in every terminal
+LOOKS = {"bold": "1", "italic": "3", "underline": "4"}
 
 
 def draw(do, *args):
@@ -50,7 +54,7 @@ def joins(c, code, before):
 
 def split(text):
     """The characters as a person sees them, each with the columns it takes."""
-    if text.isascii() and text.isprintable():
+    if SIMPLE.fullmatch(text):
         return [(c, 1) for c in text]
     if "\x1b" in text or "\x9b" in text:
         text = m.piece("tail").CODES.sub("", text)
@@ -78,10 +82,13 @@ def put(g, x, y, text, style="text", surface=None, end=None):
         return x
     row = g[y]
     end = len(row) if end is None else min(end, len(row))
-    if style.startswith("shimmer") and colors():
-        now = time.monotonic()
-        for i, (c, size) in enumerate(split(text)):
-            x = put(g, x, y, c, shimmer(i, now), surface, end)
+    if SIMPLE.fullmatch(text) and 0 <= x <= end and not style.startswith("shimmer "):
+        text = text[:end - x]
+        row[x:x + len(text)] = [(c, style, surface or old[2]) for c, old in zip(text, row[x:])]
+        return x + len(text)
+    if style.startswith("shimmer ") and colors():
+        for i, (c, size) in enumerate(split(text)):  # frame gives each letter its light
+            x = put(g, x, y, c, "shimmer:%d warn" % i, surface, end)
         return x
     for c, size in split(text):
         if x + size > end:
@@ -121,17 +128,26 @@ def pen(style, surface, table, depth):
     return "\x1b[" + ";".join(code) + "m"
 
 
+def placed(cells, x):
+    """Terminals disagree on the width of some characters: after each of these, say where the next one goes."""
+    out = []
+    for i, c in enumerate(cells):
+        wide = cells[i + 1:i + 2] == [""]
+        out.append(c if not c or SURE.fullmatch(c) else "%s\x1b[%dG" % (c, x + i + 2 + wide))
+    return "".join(out)
+
+
 def send(g, caret, everything=False):
     """Sends what changed: in each row only from the first to the last cell that is different."""
     ui, table, depth, pens = m.s["ui"], m.theme(), colors(), {}
-    look = table, depth, pen  # new colors or a new way to draw them: a cell says only the name of its color
+    face = table, depth, pen  # new colors or a new way to draw them: a cell says only the name of its color
     before, out = ui.get("sent") or [], []
-    whole = everything or len(before) != len(g) or ui.get("look") != look
+    whole = everything or len(before) != len(g) or ui.get("look") != face
     for y, row in enumerate(g):
         a, b = 0, len(row) - 1
         if not whole and len(before[y]) == len(row):
             old = before[y]
-            if old == row:
+            if old is row or old == row:
                 continue
             while old[a] == row[a]:
                 a += 1
@@ -141,22 +157,17 @@ def send(g, caret, everything=False):
                 a -= 1
             while b + 1 < len(row) and "" in (old[b + 1][0], row[b + 1][0]):
                 b += 1
-        line, last = ["\x1b[%d;%dH" % (y + 1, a + 1)], None
-        for x, (c, style, surface) in enumerate(row[a:b + 1], a):
-            if not c:
-                continue
-            if (style, surface) != last:
-                last = style, surface
-                if last not in pens:
-                    pens[last] = pen(style, surface, table, depth)
-                line.append(pens[last])
-            line.append(c)
-            if not c.isascii() and not "─" <= c <= "▟":  # terminals disagree on some widths: say where the next one goes
-                line.append("\x1b[%dG" % (x + 2 + (row[x + 1][0] == "" if x + 1 < len(row) else 0)))
-        out.append("".join(line))
+        out.append("\x1b[%d;%dH" % (y + 1, a + 1))
+        for look, cells in itertools.groupby(row[a:b + 1], operator.itemgetter(1, 2)):
+            if look not in pens:
+                pens[look] = pen(*look, table, depth)
+            some = [cell[0] for cell in cells]
+            text = "".join(some)
+            out += pens[look], text if SURE.fullmatch(text) else placed(some, a)
+            a += len(some)
     spot = "\x1b[%d;%dH\x1b[?25h" % (caret[1] + 1, caret[0] + 1) if caret else "\x1b[?25l"
-    if depth and ui.get("look") != look:
+    if depth and ui.get("look") != face:
         out.append("\x1b]12;#%02x%02x%02x\x1b\\" % table["add"][0])  # the caret
     if out or spot != ui.get("spot"):
         m.term("write", "\x1b[?2026h" + ("\x1b[?25l" if out else "") + "".join(out) + "\x1b[0m" + spot + "\x1b[?2026l")
-    ui["sent"], ui["spot"], ui["look"] = g, spot, look
+    ui["sent"], ui["spot"], ui["look"] = g, spot, face

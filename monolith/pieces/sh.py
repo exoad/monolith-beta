@@ -20,16 +20,6 @@ def sh(command, timeout=120, cwd=None):
     m.s.setdefault("groups", {})[process.pid] = command
     lines, begun, shown, then = [], time.monotonic(), 0, 0.0
 
-    def over():
-        """True when the command has ended; then its memory is known too."""
-        if process.returncode is None:
-            pid, status, usage = os.wait4(process.pid, os.WNOHANG)
-            if pid:
-                process.returncode = os.waitstatus_to_exitcode(status)
-                if call:
-                    call["memory"] = usage.ru_maxrss * m.piece("programs").UNIT
-        return process.returncode is not None
-
     def collect():
         decode = codecs.getincrementaldecoder("utf-8")("replace").decode
         while data := process.stdout.read1(65536):  # as it comes: a progress bar has no line ends
@@ -41,7 +31,7 @@ def sh(command, timeout=120, cwd=None):
     if agent:
         agent["procs"].append(process)
     try:
-        while not over():
+        while process.poll() is None:
             reader.join(0.05) if reader.is_alive() else time.sleep(0.02)
             if len(lines) != shown and agent and time.monotonic() - then >= 0.1:
                 shown, then = len(lines), time.monotonic()
@@ -71,6 +61,4 @@ def sh(command, timeout=120, cwd=None):
     out.ok = out.code == 0 or quiet and out.code == 1 and not out.strip()
     if out.ok and not quiet and m.piece("outcome").bad_line(out):
         out.ok = False
-    if call and not quiet:
-        call["acts"] = True
     return out

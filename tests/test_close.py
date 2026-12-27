@@ -63,15 +63,15 @@ class Close(unittest.TestCase):
         time.sleep(30)
 
     def finish(self, mono, report, shell, master, slave):
-        report.close()
         for pid in (mono, shell):
             try:
                 os.kill(pid, signal.SIGKILL)
             except OSError:
                 pass
-        os.waitpid(shell, 0)
-        os.close(master)
-        os.close(slave)
+        while not os.waitpid(shell, os.WNOHANG)[0]:  # its end waits until all that was written is read
+            if select.select([master], [], [], 0.02)[0]:
+                os.read(master, 65536)
+        report.close(), os.close(master), os.close(slave)
 
     def running(self):
         return not select.select([self.report], [], [], 0)[0]

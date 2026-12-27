@@ -2,6 +2,10 @@
 import time
 
 FIRST = 0xF0000  # a long paste is one private character in the text; "pastes" says what it stands for
+SAME = {"shift+enter": "ctrl+j", "alt+enter": "ctrl+j", "ctrl+enter": "ctrl+j", "ctrl+a": "home", "super+left": "home", "ctrl+e": "end",
+        "super+right": "end", "ctrl+left": "alt+left", "ctrl+right": "alt+right", "super+z": "ctrl+z", "ctrl+_": "ctrl+z", "super+x": "ctrl+x",
+        "ctrl+shift+z": "alt+z", "super+shift+z": "alt+z", "shift+super+z": "alt+z", "shift+backspace": "backspace", "ctrl+h": "backspace",
+        "ctrl+d": "delete", "ctrl+w": "alt+backspace", "ctrl+backspace": "alt+backspace", "super+backspace": "ctrl+u"}
 
 
 def composer(do, *args):
@@ -191,16 +195,15 @@ def key(e, name):
     start, end, row = lines[y]
     if y + 1 < len(lines) and lines[y + 1][0] == end and row:
         end = row[-1][0]
-    if name in ("shift+enter", "alt+enter", "ctrl+enter", "ctrl+j"):
-        return write(e, "\n")
     select = "shift+" in name
+    name = SAME.get(name, name)
     bare = name.replace("shift+", "")
+    bare = SAME.get(bare, bare)
     moves = {"left": lambda: a if a != b and not select else beside(e, -1), "right": lambda: b if a != b and not select else beside(e, 1),
-             "home": lambda: start, "ctrl+a": lambda: start, "super+left": lambda: start,
-             "end": lambda: end, "ctrl+e": lambda: end, "super+right": lambda: end,
-             "alt+left": lambda: word(text, pos, -1), "ctrl+left": lambda: word(text, pos, -1),
-             "alt+right": lambda: word(text, pos, 1), "ctrl+right": lambda: word(text, pos, 1),
+             "home": lambda: start, "end": lambda: end, "alt+left": lambda: word(text, pos, -1), "alt+right": lambda: word(text, pos, 1),
              "super+up": lambda: 0, "super+down": lambda: len(text)}
+    if name == "ctrl+j":
+        return write(e, "\n")
     if bare in moves:
         return go(e, moves[bare](), select)
     if bare in ("up", "down"):
@@ -209,13 +212,13 @@ def key(e, name):
             goal = x if e["goal"] is None else e["goal"]
             return go(e, place(lines, to, goal), select, goal)
         return go(e, 0 if bare == "up" else len(text), True) if select else older(e, 1 if bare == "down" else -1)
-    if name in ("ctrl+z", "super+z", "ctrl+_"):
+    if name == "ctrl+z":
         return again(e, "undo", "redo")
-    if name in ("ctrl+shift+z", "super+shift+z", "shift+super+z", "alt+z"):
+    if name == "alt+z":
         return again(e, "redo", "undo")
     if name == "ctrl+y":
         return write(e, e["cut"])
-    if name in ("ctrl+x", "super+x"):
+    if name == "ctrl+x":
         if a != b:
             m.copy(whole(e, a, b))
             change(e, a, b, "")
@@ -229,17 +232,15 @@ def key(e, name):
     line = text.rfind("\n", 0, pos) + 1
     after = text.find("\n", pos)
     after = len(text) if after < 0 else after
-    erase = {"backspace": lambda: (beside(e, -1), pos), "shift+backspace": lambda: (beside(e, -1), pos), "ctrl+h": lambda: (beside(e, -1), pos),
-             "delete": lambda: (pos, beside(e, 1)), "ctrl+d": lambda: (pos, beside(e, 1)),
-             "ctrl+w": lambda: (word(text, pos, -1), pos), "alt+backspace": lambda: (word(text, pos, -1), pos),
-             "ctrl+backspace": lambda: (word(text, pos, -1), pos), "alt+d": lambda: (pos, word(text, pos, 1)),
-             "ctrl+u": lambda: (line, pos), "super+backspace": lambda: (line, pos), "ctrl+k": lambda: (pos, max(after, min(len(text), pos + 1)))}
+    erase = {"backspace": lambda: (beside(e, -1), pos), "delete": lambda: (pos, beside(e, 1)),
+             "alt+backspace": lambda: (word(text, pos, -1), pos), "alt+d": lambda: (pos, word(text, pos, 1)),
+             "ctrl+u": lambda: (line, pos), "ctrl+k": lambda: (pos, max(after, min(len(text), pos + 1)))}
     if name not in erase:
         return False
     if a == b:
         a, b = erase[name]()
     if a != b:
-        if len(name) > 6 and "backspace" != name or name in ("ctrl+w", "ctrl+u", "ctrl+k", "alt+d"):
+        if name not in ("backspace", "delete"):
             e["cut"] = whole(e, a, b)
         change(e, a, b, "", "erasing")
     return True
@@ -308,7 +309,7 @@ def draw(e, g, x, y, w, h):
     e["top"] = top = max(0, min(e["top"], len(lines) - h))
     if not e["text"] and not m.s["ui"].get("ask"):
         m.draw("put", g, x, y, "Ask anything" + ", or / for commands" * (w > 31), "hint", None, x + w)
-    for i, (start, end, row) in enumerate(lines[top:top + h]):
+    for i, (start, _, row) in enumerate(lines[top:top + h]):
         left = x
         for c in row:
             m.draw("put", g, left, y + i, c[2], "soft" if c[4] else "text", "band" if a <= c[0] < b else None, x + w)

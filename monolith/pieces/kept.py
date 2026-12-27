@@ -1,5 +1,5 @@
 """Keeps a copy of each older file before the agent's work deletes or overwrites it: in kept/CHAT/TIME + its old path."""
-import ctypes, filecmp, glob, os, pathlib, re, shlex, shutil, time
+import filecmp, glob, os, pathlib, re, shlex, shutil, time
 
 SKIP = re.compile(r"/(node_modules|__pycache__|\.venv|\.cache|Caches)/")
 
@@ -21,6 +21,7 @@ def older(full):
 
 
 def clone(full, place, most=2e8):  # bytes, for a system where it is not free
+    import ctypes
     libc = ctypes.CDLL(None)
     if hasattr(libc, "clonefile") and libc.clonefile(os.fsencode(full), os.fsencode(place), 0) == 0:
         return  # macOS

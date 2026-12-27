@@ -208,7 +208,7 @@ def entries(box=None):
 
 def run():
     """Do what the text says. When that is not possible, say why and leave the text."""
-    ui, e, box = state()
+    ui, _, box = state()
     typed, after = command(m.composer("get"))
     name = ALSO.get(typed, typed)
     if box and box["kind"] == "command" and (box["chosen"] or name not in COMMANDS):
@@ -340,7 +340,7 @@ def back():
 
 def key(name):
     """Only the keys that mean something for a list. False hands the key to the text box, so typing always works."""
-    ui, e, box = state()
+    _, e, box = state()
     if name == "esc":
         back()
         return True
@@ -374,7 +374,7 @@ def wheel(step):
 
 
 def click(number):
-    ui, e, box = state()
+    box = m.s["ui"]["list"]
     box.update(on=number, chosen=True)
     finish(entries()[number]) if box["kind"] == "file" else run()
 

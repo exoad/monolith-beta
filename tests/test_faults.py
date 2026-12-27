@@ -1,5 +1,5 @@
 """Faults that were found by using the program: one test for each. No real program is asked to do harm: the guard is only asked."""
-import json, os, stat, sys, threading, time, unittest
+import json, os, select, stat, sys, threading, time, unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -323,6 +323,55 @@ class Itself(Case):
         source = self.m.show("theme") + "\n\nold = theme\n\n\ndef theme(*a):\n    return {k: '#ffffff' for k in old(*a)}\n"
         with self.assertRaisesRegex(Exception, "self-check"):
             self.m.define("theme", source)
+
+    def test_rows_that_are_kept_follow_a_change(self):
+        """Rows and cells are kept from pass to pass: a changed piece, its undo, new colors and a new width must still show at once."""
+        m, sent = self.m, []
+        m.config({"yes": "message"})
+        agent, m.s["ui"] = m.new_agent(), {}
+        for n in range(3):
+            m.touch({"kind": "user", "text": "count"}, agent)
+            m.touch({**m.piece("attempt").blank(agent), "running": False, "ok": True, "code": "print(1)", "call": "print(1)", "output": "1"}, agent)
+            m.touch({"kind": "text", "text": "One **two**\n\n- three", "done": True}, agent)
+            m.touch({"kind": "done", "seconds": 1}, agent)
+        page = lambda w=80: "\n".join("".join(c[0] for c in row) for row in m.frame("draw", w, 40)[0])
+        first, narrow = page(), page(50)
+        self.assertEqual((page(), first.count("• three"), first.count("└")), (first, 3, 3))
+        self.assertNotEqual(first, narrow)
+        for name, old, new, seen in (("markdown", '"•"', '"+"', "+ three"), ("entry", 'JOINT, SIDE, ROOM = "└ "', 'JOINT, SIDE, ROOM = "= "', "= 1"),
+                                     ("draw", "    row = g[y]\n", "    row, text = g[y], text.replace('One', 'Eno')\n", "Eno two"),
+                                     ("transcript", '[["  ", "text"]] + s, "band")', '[["> ", "text"]] + s, "band")', "> count")):
+            with self.subTest(piece=name):
+                m.edit(name, old, new)
+                self.assertEqual(page().count(seen), 3)
+                m.undo(name)
+                agent["items"][:] = [x for x in agent["items"] if x["kind"] != "notice"]
+                self.assertEqual(page(), first)
+        out, m.s["tty_out"] = os.pipe()
+        self.addCleanup(os.close, out)
+        m.draw("send", *m.frame("draw", 80, 40)), os.read(out, 65536)
+        m.draw("send", *m.frame("draw", 80, 40))
+        self.assertEqual(select.select([out], [], [], 0)[0], [])  # nothing new, nothing sent
+        m.edit("theme", '"base": "0c0c0f 232"', '"base": "0d0d10 233"')
+        m.draw("send", *m.frame("draw", 80, 40))
+        self.assertGreaterEqual(os.read(out, 65536).count(b"48;5;233"), 40)
+
+    def test_it_sleeps_until_something_happens(self):
+        m = self.m
+        m.config({"yes": "message", "splash": False})
+        m.new_agent()
+        key, m.s["news"] = os.pipe(), os.pipe()
+        m.s["tty_in"], m.s["tty_out"], m.s["ui"] = key[0], os.open(os.devnull, os.O_WRONLY), {}
+        for _ in range(9):
+            pause = m.frame()
+        self.assertGreater(pause, 1000)
+        for wake in (m.touch, lambda: os.write(key[1], b"a")):
+            threading.Timer(0.1, wake).start()
+            begun = time.monotonic()
+            m.term("wait", pause)
+            self.assertLess(time.monotonic() - begun, 5)
+        m.frame()
+        self.assertEqual(m.composer("get"), "a")
 
     def test_an_annotation_that_cannot_be_read(self):
         with self.assertRaisesRegex(Exception, "Path"):

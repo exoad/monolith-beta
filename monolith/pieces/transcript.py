@@ -2,12 +2,11 @@
 import os
 import re
 
-MINE = ("transcript", "group", "entry", "mention", "thought", "window", "tail", "shape", "detail", "markdown", "highlight", "wrap", "cells", "short")
 KEEP, MANY = 5, 9  # a finished turn with more than MANY calls shows the last KEEP
 
 
 def row(spans=(), bg=None, act=None):
-    return {"spans": list(spans), "bg": bg, "act": ("open", act) if act else None, "hot": act}
+    return {"spans": list(spans), "bg": bg, "act": ("open", act) if act else None}
 
 
 def place():
@@ -119,11 +118,7 @@ def draw(kind, it, key, width, live=False, place=None):
     if kind == "user":
         return [row([["  ", "text"]] + s, "band") for s in fit([[it["text"].strip("\n"), "text bold"]], width - 4)]
     if kind == "text":
-        out = m.markdown(m.piece("tail").CODES.sub("", it["text"]), width - 4, it["n"])
-        for r in out:
-            if r["spans"]:
-                r["spans"].insert(0, ["  ", "text"])
-        return out
+        return m.markdown(m.piece("tail").CODES.sub("", it["text"]), width - 4, it["n"], [["  ", "text"]])
     if kind == "notice":
         side = [[m.piece("entry").SIDE, "border"]] if place else []
         return [row([["  ", "soft"], *side, *s]) for s in fit([[it["text"], "error" if it.get("error") else "soft"]], width - 6)]
@@ -141,7 +136,7 @@ def draw(kind, it, key, width, live=False, place=None):
         else:
             out += [r for f, one in group for r in file(f, one, width)]
     if it.get("kept"):
-        out.append({**row([["  mono restore ", "side"], [it["kept"], "input"], [" brings the old files back", "side"]]), "act": ("copy", "mono restore " + it["kept"]), "hot": ("copy", key)})
+        out.append({**row([["  mono restore ", "side"], [it["kept"], "input"], [" brings the old files back", "side"]]), "act": ("copy", "mono restore " + it["kept"], key)})
     for name in it.get("running") or []:
         out.append(row([["  " + m.cells(str(name), width - 22), "warn"], [" is still running", "side"]]))
     return out
@@ -153,7 +148,7 @@ def mark(it):
         return it
     of = it.get("of") or it
     calls = of.get("calls") or ()
-    return (it.get("text"), of.get("running"), of.get("ok"), of.get("done"), of.get("seconds"), of.get("memory"), of.get("event"),
+    return (it.get("text"), of.get("running"), of.get("ok"), of.get("done"), of.get("seconds"), of.get("event"),
             len(str(of.get("result") or "")), len(str(of.get("output") or "")), len(calls), sum(len(str(c.get("output") or "")) for c in calls),
             len(it["agent"]["items"]) if it.get("agent") else 0, len(it.get("kids") or ()), it.get("live"), len(it.get("same") or ()))
 
@@ -163,26 +158,35 @@ def transcript(width):
     is_open = ui.setdefault("open", set())
     items, busy, way = place()
     path = way[-1]["id"] if way else ()
-    face = (width, path, tuple(id((m.s.get("live") or {}).get(n)) for n in MINE))
-    cache = ui.get("drawn")
-    if not cache or cache[0] != face or cache[2] is not items:
-        cache = ui["drawn"] = (face, {}, items)
-    cache, rows = cache[1], []
+    face, kept = (width, path, m.s.get("edits")), ui.get("drawn")
+    if not kept or kept["face"] != face or kept["items"] is not items:
+        kept = ui["drawn"] = {"face": face, "items": items, "rows": {}, "past": (None, [])}
+    rows, opened, every = [], [(k, repr(k)) for k in is_open], turns(items, busy)
     if way:  # inside another agent: whose it is, instead of the message that began it
-        line = m.piece("entry").line([["  ", "soft"]], m.piece("entry").spans(way[-1]["text"], width - 4), ("up",))
-        rows.append(line)
-    every = [p for i, (turn, over) in enumerate(turns(items, busy)) for p in parts(turn, over, path) if not (way and i == 0 and p[0] == "user")]
-    newest = next((p for p in reversed(every) if p[0] != "thought" or m.piece("thought").spent(p[1], p[2])), None) if busy else None
+        rows.append(m.piece("entry").line([["  ", "soft"]], m.piece("entry").spans(way[-1]["text"], width - 4), ("up",)))
+    what = len(every), frozenset(is_open), sum(bool(turn[-1].get("running")) for turn, _ in every[:-1])  # /stop ends programs of any turn
+    if kept["past"][0] != what:  # the turns before the last one do not change any more
+        old = [p for i, (turn, over) in enumerate(every[:-1]) for p in parts(turn, over, path) if not (way and i == 0 and p[0] == "user")]
+        kept["past"] = what, lay(rows, old, kept["rows"], opened, width)
+    rows = kept["past"][1]
+    now = [p for turn, over in every[-1:] for p in parts(turn, over, path) if not (way and len(every) == 1 and p[0] == "user")]
+    newest = next((p for p in reversed(now) if p[0] != "thought" or m.piece("thought").spent(p[1], p[2])), None) if busy else None
     if newest and newest[0] == "call":  # the newest call or thought shows what comes out of it, until something else begins
         newest[1]["live"] = True
         m.piece("window").share([newest[1]])
     elif not busy:
         ui.update(windows={}, rooms={}, high={})
-    opened = [(k, repr(k)) for k in is_open]
     late = items[-1] if items else None
     if busy and late and (late["kind"] == "user" or late["kind"] == "try" and not late.get("running")):
-        every.append(("wait", None, ("wait", (*path, late["n"]))))
-    for kind, it, key, spot, gap in m.group(every):
+        now.append(("wait", None, ("wait", (*path, late["n"]))))
+    rows = lay(rows, now, kept["rows"], opened, width, newest)
+    return still(rows, busy, (width, path, what[1], next((it["n"] for it in reversed(items) if it["kind"] == "user"), 0)))
+
+
+def lay(rows, some, cache, opened, width, newest=None):
+    """These rows and then those of some parts; what has not changed is taken from the cache."""
+    rows, begun = list(rows), len(rows)
+    for kind, it, key, spot, gap in m.group(some):
         of = it.get("of") or it if isinstance(it, dict) else {}
         moving = of.get("running") is True or isinstance(it, dict) and it.get("live") or kind == "wait" or kind == "thought" and (not it.get("done") or newest and key == newest[2])
         base = key[1][:-1] if kind == "call" else key[1]
@@ -194,10 +198,9 @@ def transcript(width):
         have = cache.get(key)
         if moving or not have or have[0] != sign:
             have = cache[key] = (sign, draw(kind, it, key, width, live, spot))
-        if not have[1]:
-            continue
-        rows += [row()] * (max(gap, bool(way) and len(rows) == 1) if rows else 0) + have[1]
-    return still(rows, busy, (width, path, frozenset(is_open), next((it["n"] for it in reversed(items) if it["kind"] == "user"), 0)))
+        if have[1]:
+            rows += [row()] * (max(gap, len(rows) == begun) if rows else 0) + have[1]
+    return rows
 
 
 def still(rows, busy, what):

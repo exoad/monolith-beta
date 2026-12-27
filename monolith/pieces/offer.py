@@ -16,8 +16,8 @@ def kind(parameter):
         KINDS.get(type(parameter.default).__name__) if parameter.default is not parameter.empty else None)
 
 
-def made(name, facts=""):
-    """One of the agent's own tools as a schema, with what is known about it from earlier chats."""
+def made(name):
+    """One of the agent's own tools as a schema."""
     fn, properties, required = m._function(name), {}, []
     for key, parameter in inspect.signature(fn).parameters.items():
         if parameter.kind in (parameter.VAR_POSITIONAL, parameter.VAR_KEYWORD):
@@ -29,7 +29,7 @@ def made(name, facts=""):
             properties[key]["description"] = f"default {parameter.default!r}"
     if "note" not in properties:
         properties["note"] = {"type": "string", "description": "a few words for the user: what this try is"}
-    return schema(name, "\n".join(filter(None, [(fn.__doc__ or name).strip(), facts])), properties, required)
+    return schema(name, (fn.__doc__ or name).strip(), properties, required)
 
 
 def offer(agent):
@@ -44,4 +44,4 @@ def offer(agent):
                "expression. sh(command), read, write, replace, http and your tools are there by name.",
                {"code": text, "note": {"type": "string", "description": "a few words for the user: what this is for"}},
                ["code", "note"]),
-        *[made(name, agent["facts"].get(name)) for name in m.s["tools"]]]
+        *[made(name) for name in m.s["tools"]]]

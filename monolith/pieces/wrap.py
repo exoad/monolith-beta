@@ -2,45 +2,44 @@
 
 
 def wrap(text, width):
-    width = max(1, width)
-    size = m.piece("cells").one
-    out, start = [], 0
+    width, size = max(1, width), m.piece("cells").one
+    out, a = [], 0
     for part in text.split("\n"):
-        end = start + len(part)
-        if part.isascii() and len(part) <= width:
-            out.append((start, end))
-            start = end + 1
-            continue
-        a, i, used, gap = start, start, 0, -1
-        while i < end:
-            c = text[i]
-            w = size(c)
-            if used + w > width and i > a:
-                if c == " ":
-                    out.append((a, i))
-                    a = i + 1
-                elif gap > a:
-                    cut = gap
-                    out.append((a, cut - 1 if text[cut - 1] == " " else cut))
-                    a = cut
-                else:
-                    out.append((a, i))
-                    a = i
-                used, gap, i = 0, -1, a
+        end, plain = a + len(part), part.isascii()
+        while True:
+            i = min(end, a + width) if plain else fitting(text, a, end, width, size)  # the first that does not fit
+            if i >= end:
+                break
+            if text[i] == " ":
+                out.append((a, i))
+                a = i + 1
                 continue
-            used += w
-            i += 1
-            if c == " " or (c in "/-,&=" and used > width // 2 and text[i - 2:i - 1] not in ("", " ")):  # not after the / of /copy
-                gap = i
+            cut = text.rfind(" ", a, i) + 1
+            for c in "/-,&=":  # also after one of these, in the second half
+                at = text.rfind(c, a, i) + 1
+                if at > cut and (at - a if plain else sum(map(size, text[a:at]))) > width // 2 and text[at - 2:at - 1] not in ("", " "):  # not after the / of /copy
+                    cut = at
+            cut = cut if cut > a else i
+            out.append((a, cut - 1 if text[cut - 1] == " " else cut))
+            a = cut
         out.append((a, end))
-        start = end + 1
+        a = end + 1
     return out
+
+
+def fitting(text, a, end, width, size):
+    used = size(text[a]) if a < end else 0
+    for i in range(a + 1, end):
+        used += size(text[i])
+        if used > width:
+            return i
+    return end
 
 
 def spans(parts, width):
     """Wraps styled spans: gives one list of spans for each line."""
     text = "".join(p[0] for p in parts)
-    lines, at, k = [], 0, 0
+    lines = []
     for a, b in m.wrap(text, width):
         line, pos = [], 0
         for p in parts:

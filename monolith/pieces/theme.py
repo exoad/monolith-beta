@@ -17,16 +17,15 @@ SCALE = {
     "builtin": "ff9a4a 215",  # what is built in, the programs of the shell
     "tool": "9ed397 151",     # the name of a tool or a function
     "input": "93bcae 152",    # parameters, paths, names of files, code in a sentence
-    "side": "b9a994 187",     # remarks: comments, thoughts, time and memory
+    "side": "b9a994 187",     # remarks: comments, thoughts, time
     # lines, and the light that runs along the text box
     "border": "7c7c7e 244", "glow4": "909092 246", "glow3": "a8a8aa 247", "glow2": "cccccd 251", "glow1": "f4f4f5 231",
 }
 
 
+TABLE = {name: (tuple(bytes.fromhex(value.split()[0])), int(value.split()[1])) for name, value in SCALE.items()}
+
+
 def theme():
     """name -> ((red, green, blue), index in the 256 colors)."""
-    out = {}
-    for name, value in SCALE.items():
-        rgb, index = value.split()
-        out[name] = (tuple(bytes.fromhex(rgb)), int(index))
-    return out
+    return TABLE

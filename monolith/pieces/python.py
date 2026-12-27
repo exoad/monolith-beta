@@ -32,5 +32,3 @@ def python(code, item):
             return eval(compile(ast.Expression(node.value), file, "eval"), space)
         exec(compile(ast.Module([node], []), file, "exec"), space)
         m.piece("make").note(agent["ran"], code, [node])
-        if isinstance(node, ast.FunctionDef):
-            m.piece("worked").follow(space.get(node.name), agent)

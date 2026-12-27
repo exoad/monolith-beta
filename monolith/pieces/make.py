@@ -164,8 +164,6 @@ def make(name, note=""):
         source, before = old, m.history(name)[-1].read_text() if len(m.history(name)) + 1 > agent["versions"].get(name, 0) else old
     else:
         gather(name, ran, agent["cwd"], done, bad)
-        if ran is agent["ran"] and m.worked(agent["space"].get((re.match(rf"{name} = (\w+)$", ran.get(name) or "") or [0, name])[1]), agent) is False:
-            raise NotMade(f"Not kept: every run of {name} failed so far. Run it in python until it comes to its end once, then call make.")
         if bad:
             raise NotMade(f"Not kept: {name} uses " + ", ".join(f"{n}, which {why}" for n, why in bad.items())
                           + f". Make that a parameter of {name} or put it inside, run {name} again, then call make.")
@@ -183,8 +181,6 @@ def make(name, note=""):
                 raise NotMade(f"Not kept: {other} was changed after the line that made it. Build it in one statement or inside {name}, "
                               f"run {name} again, then call make.")
     version, signature = len(m.history(name)) + 1, inspect.signature(m._function(name))
-    if not old:
-        m.piece("proof").book(lambda rows: rows.pop(name, None))  # a new tool begins without a past
     agent["ran"].pop(name, None)
     agent["versions"][name], agent["space"][name] = version, getattr(m, name)
     same = before == source

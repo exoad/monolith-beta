@@ -133,6 +133,8 @@ def install():
     m.s["hooked"], local = True, m.s["local"]
     own_folder()
     follow(local)
+    for name in ("ask", "attempt", "circle", "config", "guard", "kept", "make", "model", "record"):
+        m._function(name)  # loaded now, so that the hook does not load them in the middle of other code
     events = {"open", "compile", *FILES, *PROGRAMS}
 
     def hook(event, args):
@@ -194,10 +196,7 @@ def watch(event, args):
             m.piece("kept").program(reader)
         if not local.call:
             command = command.removeprefix("/bin/sh -c ")
-            acts = not m.piece("circle").harmless(command)
-            local.item["calls"].append({"call": m.piece("attempt").written("run", [command], {}), "name": "run",
-                                        "ok": True, "result": "", "running": False, "output": "", "latest": "",
-                                        "diff": None, "acts": acts})
+            local.item["calls"].append(m.piece("record").started("run", m.piece("attempt").written("run", [command], {})))
             m.touch()
         return
     if not isinstance(args[0], (str, bytes, os.PathLike)):
@@ -248,9 +247,7 @@ def settle(owner):
         diff = {"path": shown, **changes(old, new)}
         said = f"+{diff['add']} -{diff['del']}"
         if owner is local.item or owner["diff"]:
-            local.item["calls"].append({"call": m.piece("attempt").written("changed", [shown], {}), "name": "changed",
-                                        "ok": True, "result": said, "running": False, "output": "", "latest": "",
-                                        "diff": diff})
+            local.item["calls"].append(m.piece("record").started("changed", m.piece("attempt").written("changed", [shown], {}), result=said, diff=diff))
         else:
             owner.update(diff=diff, result=owner["result"] or said)
 

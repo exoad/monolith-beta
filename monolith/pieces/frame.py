@@ -2,12 +2,12 @@
 import time
 
 START = dict(open=set, zones=list, mouse=None, over=None, hover=None, tick=0, list=None, say=None, top=0, limit=0, follow=True, aim=None,
-             up=False, blank=0, seen=0, rest=b"", came=0.0, focus=True, dirty=True, marked=None, picked=None, drag=None, light=None, path=list, ask=None, typed=0.0, splash=None, called=None, **{"from": dict})
+             up=False, blank=0, seen=0, rest=b"", came=0.0, dirty=True, marked=None, picked=None, drag=None, light=None, path=list, ask=None, typed=0.0, splash=None, called=None, easing=False, **{"from": dict})
 WHOLE = 9999  # the column at the end of a row that is selected with the keys
 
 
 def frame(do=None, *args):
-    """frame() is one pass; frame("draw", w, h) -> (grid, caret) only lays out; frame("event", event); frame("expand")."""
+    """frame() is one pass, and gives the seconds until the next one if nothing happens; frame("draw", w, h) -> (grid, caret) only lays out; frame("event", event); frame("expand")."""
     ui = m.s.setdefault("ui", {})
     for name, value in START.items():
         if name not in ui:
@@ -15,8 +15,27 @@ def frame(do=None, *args):
     m.composer("get")
     if do:
         return {"draw": layout, "event": event, "expand": expand}[do](ui, *args)
-    agent, moving = m.s["agent"], ui["dirty"] or ui["aim"] is not None
-    data = m.term("read", 0.016 if moving else 0.03 if agent["busy"] or ui["light"] else 0.08)
+    one_pass(ui, m.term("read") or b"")
+    return pause(ui, m.s["agent"], time.monotonic())
+
+
+def pause(ui, agent, now):
+    """How long nothing will change by itself. Without anything that moves or ends the program sleeps until a key or news."""
+    if ui["dirty"] or ui["aim"] is not None:
+        return 0.016
+    if agent["busy"] or ui["light"]:
+        return 0.03
+    if ui["rest"] or m.term("late"):
+        return 0.08
+    ends = [ui["say"][1]] if ui["say"] else []
+    ends += [ui["edit"]["unsaved"] + 1] if ui["edit"]["unsaved"] else []
+    ends += [ui["splash"]["next"]] if ui["splash"] else []
+    if m.s.get("changed") or (ui.get("alive") or [()])[-1]:  # a changed piece may show a clock; a program may end
+        ends.append(now + 3)
+    return max(0.01, min(ends, default=now + 3600) - now)
+
+
+def one_pass(ui, data):
     if data or ui["rest"]:
         ui["came"] = time.monotonic() if data else ui["came"]  # over a slow line the rest of a key may come a little later than its esc
         found, ui["rest"] = m.keys(ui["rest"] + data, not data and time.monotonic() - ui["came"] > 0.05)
@@ -29,7 +48,7 @@ def frame(do=None, *args):
         ui["say"] = None
     size, e = m.term("size"), ui["edit"]
     looks = (size, m.s.get("version"), agent["id"], agent["busy"], len(agent["queue"]), bool(agent.get("question")), ui["say"], ui["tick"],
-             int(now * 25) if ui["light"] or agent["busy"] or ui["splash"] else int(now / 3))
+             int(now * 25) if ui["light"] or agent["busy"] or ui["splash"] and now >= ui["splash"]["next"] else int(now / 3))
     if e["unsaved"] and now - e["unsaved"] > 1:
         e["unsaved"] = 0.0
         m.save_draft(m.composer("unsent"))
@@ -43,10 +62,10 @@ def frame(do=None, *args):
         for item in agent["items"]:
             if item["kind"] == "user":
                 m.composer("remember", item["text"])
+    same = looks[:-1] == (ui.get("looks") or ())[:-1] and not (ui["dirty"] or ui["splash"] or ui["easing"]) and ui["aim"] is None
     ui.update(looks=looks, dirty=False)
     m.scroll("step")
-    grid, caret = layout(ui, *size)
-    m.draw("send", grid, caret, whole)
+    m.draw("send", *(lights(ui) if same else layout(ui, *size)), whole)  # mostly only the lights have moved
 
 
 # ---- layout ----
@@ -59,7 +78,7 @@ def layout(ui, W, H):
     waiting = list(agent["queue"])[-3:]
     asked = len(question(ui, agent, w - 4, y - 1)) + 1 if asking(ui, agent) else 0  # a question must not hide the end of the chat
     h = max(1, y - asked - len(waiting) - 1)
-    ui.update(width=w, height=h, zones=[], chat_at=(x, 0, w, h))
+    ui.update(width=w, height=h, zones=[], chat_at=(x, 0, w, h), easing=False)
     if agent["items"]:
         rows = chat(ui, w)
         m.scroll("fit", rows, h)
@@ -72,9 +91,27 @@ def layout(ui, W, H):
         text, yy = " ".join(text.split()), y - asked - len(waiting) + i
         text = text if len(text) < w - 9 else text[:w - 11] + "…"
         m.draw("put", g, m.draw("put", g, x + 2, yy, "next: ", "soft"), yy, text, "soft")
-    caret = box(ui, g, agent, x, y, w, lines)
+    caret, *where = box(ui, g, agent, x, y, w, lines)
     point(ui)
+    ui["page"] = g, caret, where
+    return lights(ui)
+
+
+def lights(ui):
+    """The page with what moves on it by itself: the light around the box, and the one that passes over a word."""
+    g, caret, (x, y, w, h) = ui["page"]
+    g, now = list(g), time.monotonic()
+    g[y:y + h] = map(list, g[y:y + h])
+    light(ui, g, x, y, w, h, m.s["agent"]["busy"])
+    for i in ui["shimmers"]:
+        g[i] = [cell if cell[1][:8] != "shimmer:" else (cell[0], glint(cell[1], now), cell[2]) for cell in g[i]]
     return g, caret
+
+
+def glint(style, now):
+    """The style of one letter now; what follows its color, such as bold, stays."""
+    name, _, more = style.partition(" warn")
+    return m.piece("draw").shimmer(int(name[8:]), now) + more
 
 
 def cover(ui, *args):
@@ -97,7 +134,7 @@ def chat(ui, w):
     try:
         return m.transcript(w)
     except Exception:
-        return ui.get("rows_now") or [{"spans": [["  The chat cannot be shown. /quit and start with mono --safe.", "error"]], "bg": None, "act": None, "hot": None}]
+        return ui.get("rows_now") or [{"spans": [["  The chat cannot be shown. /quit and start with mono --safe.", "error"]], "bg": None, "act": None}]
 
 
 def paint(ui, g, rows, x, y, w, h):
@@ -105,26 +142,32 @@ def paint(ui, g, rows, x, y, w, h):
     ui["zones"].append((0, y, len(g[0]), y + h, "chat", None))
     hover = None
     if ui["mouse"] and not ui["list"] and not ui["drag"]:
-        found = under(ui, rows, *ui["mouse"])
-        hover = found and found[1]
+        hover = under(ui, rows, *ui["mouse"])
     if hover != ui["hover"]:
         ui.update(hover=hover, dirty=True)
     first, last = sorted(ui["picked"]) if ui["picked"] else ((-1, 0), (-1, 0))
     chosen = next((i for i, row in enumerate(rows) if row.get("act") == ui["marked"]), None) if ui["marked"] else None  # its first row only
     ui["marked"] = None if chosen is None else ui["marked"]
     ui["near"] = chosen is not None and any(row.get("act") == ui["marked"] for row in rows[ui["top"]:ui["top"] + h])
+    face, (old, before) = (w, m.s.get("edits")), ui.get("painted") or (None, {})
+    ui["shimmers"] = []
+    ui["painted"] = face, {}  # {id: (row, its cells)}: a row that stays as it is, here or on another line, is not painted again
     for i, row in enumerate(rows[ui["top"]:ui["top"] + h], ui["top"]):
         yy, at = y + i - ui["top"], x
+        lit = hover is not None and row.get("act") == hover
+        plain = not (lit or i == chosen or first[0] <= i <= last[0])
+        if plain and old == face and id(row) in before:
+            _, g[yy] = ui["painted"][1][id(row)] = before[id(row)]
+            continue
+        if any(span[1].startswith("shimmer") for span in row["spans"]):  # its light moves: never kept
+            ui["shimmers"].append(yy)
+            plain = False
         if row.get("bg"):
             m.draw("fill", g, x, yy, w, 1, row["bg"])
         for span in row["spans"]:
             at = m.draw("put", g, at, yy, span[0], span[1], span[2] if len(span) > 2 else None, x + w)
-        if hover is not None:
-            if row.get("hot") == hover:
-                lift(g[yy], x, x + w)
-            for a, b, _, hot in row.get("zones") or ():
-                if hot == hover:
-                    lift(g[yy], x + a, x + min(b, w))
+        if lit:
+            lift(g[yy], x, x + w)
         if i == chosen:
             lift(g[yy], x, x + w, True)
         text = "".join(span[0] for span in row["spans"])
@@ -132,6 +175,8 @@ def paint(ui, g, rows, x, y, w, h):
             a = max(first[1] if i == first[0] else 0, len(text) - len(text.lstrip()))
             for c in range(x + a, min(at, x + last[1] if i == last[0] else at)):
                 g[yy][c] = g[yy][c][0], g[yy][c][1].replace("hint", "soft").replace("border", "soft"), "band"
+        if plain:
+            ui["painted"][1][id(row)] = row, g[yy]
 
 
 def edge(text):
@@ -147,14 +192,11 @@ def lift(row, a, b, chosen=False):
 
 
 def under(ui, rows, mx, my):
-    """(act, hot, row number) of what is at this place in the chat."""
+    """What the row at this place in the chat does."""
     x, y, w, h = ui["chat_at"]
     i, column = my - y + ui["top"], mx - x
     if y <= my < y + h and 0 <= i < len(rows) and 0 <= column < w:
-        for a, b, act, hot in rows[i].get("zones") or ():
-            if a <= column < b:
-                return act, hot, i
-        return rows[i].get("act"), rows[i].get("hot"), i
+        return rows[i].get("act")
 
 
 def asking(ui, agent):
@@ -222,6 +264,7 @@ def box(ui, g, agent, x, y, w, lines):
         helps, note = m.menu("rows", w - 4, y - 1 - len(rows) - bool(rows))
         rows += [None] * bool(rows and helps) + helps
     top = y - len(rows) - 1 if rows else y
+    g[top:y] = map(list, g[top:y])  # the painted rows of the chat below it stay whole
     m.draw("fill", g, x, top, w, foot - top + 1, "base")
     put(x, top, "╭" + "─" * (w - 2) + "╮", "border")
     for i in range(top + 1, foot):
@@ -259,8 +302,7 @@ def box(ui, g, agent, x, y, w, lines):
         at = x + w - 4 - m.draw("width", note)
         put(at, top, " " + note + " ", style)
         zones.append((at, top, x + w - 2, top + 1, act or "box", None))
-    light(ui, g, x, top, w, foot - top + 1, agent["busy"])
-    return caret
+    return caret, x, top, w, foot - top + 1
 
 
 def facts(ui, agent, note):
@@ -283,6 +325,7 @@ def programs(ui, agent):
     """The programs that the last finished turn left running and that still run; looked up every three seconds."""
     last = next((item for item in reversed(agent["items"]) if item["kind"] == "done"), {})
     if not last.get("running"):
+        ui["alive"] = None
         return []
     now, (then, turn, names) = time.monotonic(), ui.get("alive") or (0, None, [])
     if now - then > 3 or turn != last["n"]:
@@ -319,15 +362,16 @@ def light(ui, g, x, y, w, h, busy):
             ui.update(light=None, dirty=True)
             return
         lamp.update(at=(start + go * (1 - (1 - part) ** 2)) % 1, power=power * min(1, (1 - part) * lasts))
-    cells = [(x + i, y, 1) for i in range(w - 1)] + [(x + w - 1, y + i, 2) for i in range(h - 1)]
-    cells += [(x + w - 1 - i, y + h - 1, 1) for i in range(w - 1)] + [(x, y + h - 1 - i, 2) for i in range(h - 1)]
     head, at = lamp["at"] * way, 0
-    for cx, cy, size in cells:
-        shine = lamp["power"] * (1 - (head - at) % way / 36)
-        at += size
-        if shine > 0.1 and 0 <= cy < len(g) and cx < len(g[0]):
-            level = 1 if shine > 0.8 else 2 if shine > 0.58 else 3 if shine > 0.34 else 4
-            g[cy][cx] = g[cy][cx][0], "glow%d" % level, g[cy][cx][2]
+    for cx, cy, dx, dy, count, size in ((x, y, 1, 0, w - 1, 1), (x + w - 1, y, 0, 1, h - 1, 2), (x + w - 1, y + h - 1, -1, 0, w - 1, 1), (x, y + h - 1, 0, -1, h - 1, 2)):
+        for i in range(count):
+            shine = lamp["power"] * (1 - (head - at) % way / 36)
+            at += size
+            if shine > 0.1:
+                level, row = 1 if shine > 0.8 else 2 if shine > 0.58 else 3 if shine > 0.34 else 4, cy + i * dy
+                if 0 <= row < len(g) and cx + i * dx < len(g[0]):
+                    c, _, ground = g[row][cx + i * dx]
+                    g[row][cx + i * dx] = c, "glow%d" % level, ground
 
 
 # ---- what the user does ----
@@ -342,7 +386,7 @@ def point(ui):
     return over or (None, None)
 
 
-def write(ui, do, *args):
+def write(do, *args):
     used = m.composer(do, *args)
     m.menu("follow")
     return used
@@ -365,11 +409,10 @@ def event(ui, one):
         ui["typed"] = time.monotonic()
         if ui["ask"]:
             ui["ask"]["chosen"] = False
-        write(ui, "paste", one[1])
+        write("paste", one[1])
     elif kind == "deep":  # the terminal shows 24 bit colors: draw everything again in them
         ui.update(deep=True, looks=None)
     elif kind == "focus":
-        ui["focus"] = one[1]
         ui["mouse"] = ui["mouse"] if one[1] else None
     else:
         ui["mouse"] = one[1], one[2]
@@ -389,7 +432,7 @@ def letters(ui, text):
     if ui["ask"]:
         ui["ask"]["chosen"] = False
     ui.update(typed=time.monotonic(), marked=None)
-    write(ui, "type", text)
+    write("type", text)
 
 
 def answer(ui, yes):
@@ -413,7 +456,7 @@ def reply(ui, name):
         known = word in map(str, range(1, len(ready) + 1)) and ask["yes"] is not None
         if name == "enter" and word and not ask["chosen"] and (known or not ask["for"].get("only")) and not e["text"][:e["pos"]].endswith("\\") and not m.menu("command", e["text"]):
             answer(ui, ready[int(word) - 1] if known else e["text"].strip())
-            write(ui, "clear")
+            write("clear")
             return True
         if name == "enter" and ask["yes"] is None:
             return not word
@@ -427,7 +470,7 @@ def reply(ui, name):
         answer(ui, ask["yes"])
     elif name == "enter" and word in ("y", "yes", "n", "no"):
         if answer(ui, word[0] == "y"):
-            write(ui, "clear")
+            write("clear")
     elif name == "enter" and free(ui):
         answer(ui, ask["yes"])
     else:
@@ -458,7 +501,7 @@ def press(ui, name):
     elif name == "enter":
         if e["text"][:e["pos"]].endswith("\\"):  # a backslash before enter: a new line
             e["mark"] = e["pos"] - 1
-            write(ui, "type", "\n")
+            write("type", "\n")
         elif e["text"].strip():
             send(ui, e)
     elif name in ("tab", "shift+tab"):
@@ -470,7 +513,7 @@ def press(ui, name):
     elif name == "up" and not e["text"] and agent["queue"]:
         with m.s["lock"]:
             text = agent["queue"].pop() if agent["queue"] else ""
-        write(ui, "set", text)
+        write("set", text)
     elif name == "esc":
         ui["picked"] = e["mark"] = None
         if ui["path"]:
@@ -493,7 +536,7 @@ def press(ui, name):
     elif name in ("shift+end", "ctrl+end") or name == "end" and not e["text"]:
         m.scroll("end")
     else:
-        write(ui, "key", name)
+        write("key", name)
 
 
 def leave(ui, e, twice):
@@ -508,7 +551,7 @@ def leave(ui, e, twice):
     m.composer("remember", ui["cleared"])
     ui["edit"]["kept"] = ""
     if e["text"]:
-        write(ui, "clear")
+        write("clear")
     ui["marked"] = None
     ui["say"] = "Press <C-c> again to quit.", time.monotonic() + 2
 
@@ -516,16 +559,16 @@ def leave(ui, e, twice):
 def send(ui, e):
     text = m.composer("get")
     if text.strip() == ".." and ui["path"]:
-        write(ui, "clear")
+        write("clear")
         return m.act(("up",))
     if m.menu("command", text):
         return m.menu("run")
     m.send(text.strip("\n"))
     m.composer("remember", text)
-    write(ui, "clear")
+    write("clear")
     e.update(undo=[], redo=[], unsaved=0.0)
     if e["kept"]:  # an earlier message was sent again: what was being written before comes back
-        write(ui, "set", e["kept"])
+        write("set", e["kept"])
         e["kept"] = ""
     m.save_draft(m.composer("get"))
     m.scroll("end")
@@ -721,15 +764,15 @@ def pointer(ui, kind, x, y, button):
 
 
 def spot(ui, x, y):
-    left, top, w, h = ui["chat_at"]
+    left, top, _, h = ui["chat_at"]
     return max(0, min(y - top, h - 1)) + ui["top"], max(0, x - left)
 
 
 def click(ui, what, value, x, y):
     if what == "chat":
         found = under(ui, ui.get("rows_now") or [], x, y)
-        if found and found[0]:
-            act_on(ui, found[0])
+        if found:
+            act_on(ui, found)
     elif what == "entry":
         m.menu("click", value)
     elif what == "answer" and time.monotonic() - ui["ask"]["since"] > 0.7:  # not the second half of a double click

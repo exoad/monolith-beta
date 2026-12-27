@@ -47,19 +47,8 @@ def picture(seen, w=100, h=30):
 
 
 class Crash(unittest.TestCase):
-    setUp, start, shell = (test_close.Close.__dict__[name] for name in ("setUp", "start", "shell"))
+    setUp, start, shell, finish = (test_close.Close.__dict__[name] for name in ("setUp", "start", "shell", "finish"))
     running, read, until, type = (test_close.Close.__dict__[name] for name in ("running", "read", "until", "type"))
-
-    def finish(self, mono, report, shell, master, slave):
-        for pid in (mono, shell):
-            try:
-                os.kill(pid, signal.SIGKILL)
-            except OSError:
-                pass
-        while not os.waitpid(shell, os.WNOHANG)[0]:  # its end waits until all that was written is read
-            if select.select([master], [], [], 0.02)[0]:
-                os.read(master, 65536)
-        report.close(), os.close(master), os.close(slave)
 
     def child(self):
         rows = subprocess.run(["/bin/ps", "-axo", "pid=,ppid=,command="], capture_output=True, text=True).stdout.splitlines()
@@ -129,7 +118,8 @@ for run in (os.system, sh, lambda x: os.popen(x).read(), lambda x: subprocess.ru
         self.until("done")
         self.type("/quit\r")
         self.over(0)
-        self.assertEqual(self.seen.count(b"LEAK"), 0)
+        drawn = rb"\x1b\[\?2026h.*?\x1b\[\?2026l"  # the screen itself may show the output of a call for a moment
+        self.assertNotIn(b"LEAK", re.sub(drawn, b"", self.seen, flags=re.S))
 
     def test_a_normal_end(self):
         self.start()

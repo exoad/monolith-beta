@@ -101,11 +101,16 @@ def table(lines, width):
     return out
 
 
-def markdown(text, width, key=None):
-    """Rows without a margin; `key` lets long code fold."""
-    rows, para = [], []
+def markdown(text, width, key=None, margin=()):
+    """Rows, each after the spans of `margin`; `key` lets long code fold. While an answer streams in, only its last block is made anew."""
+    ui, para, lines = m.s["ui"], [], text.strip("\n").split("\n")
+    face = key, width, m.s.get("edits"), frozenset(ui.setdefault("open", set()))
+    old, before, i, rows, was = ui.get("written") or (None, [], 0, [], "")
+    if old != face or i >= len(lines) - 1 or lines[:i] != before[:i]:
+        i, rows, was = 0, [], ""
+    rows = list(rows)
     fit = m.piece("wrap").spans
-    add = lambda s, **k: rows.append({"spans": s, "bg": None, "act": None, "hot": None, **k})
+    add = lambda s, **k: rows.append({"spans": [*margin, *s] if s else [], "bg": None, "act": None, **k})
 
     def gap():
         if rows and rows[-1]["spans"]:
@@ -117,9 +122,9 @@ def markdown(text, width, key=None):
                 add(s)
             para.clear()
 
-    lines, i = text.strip("\n").split("\n"), 0
-    was = ""
     while i < len(lines):
+        if key is not None and not para and i < len(lines) - 1:  # what stands above a whole line is final
+            ui["written"] = face, lines, i, rows[:], was
         line = lines[i].replace("\t", "    ")
         bare = line.strip()
         fence = re.match(r"^\s*(```+|~~~+)\s*([\w+-]*)", line)
@@ -133,12 +138,12 @@ def markdown(text, width, key=None):
                 code.append(lines[i].replace("\t", "    "))
                 i += 1
             mine = ("code", key, i)
-            whole = len(code) <= 12 or mine in m.s["ui"].setdefault("open", set())
+            whole = len(code) <= 12 or mine in ui["open"]
             for c in m.piece("highlight").lines(code if whole else code[:10], fence[2] or "text"):
                 for s in fit(c, width - 2):
                     add([["│ ", "border"]] + s)
             if len(code) > 12:
-                add([["│ ", "border"], ["show less" if whole else f"{len(code) - 10} more lines", "soft"]], act=("open", mine), hot=mine)
+                add([["│ ", "border"], ["show less" if whole else f"{len(code) - 10} more lines", "soft"]], act=("open", mine))
             add([])
         elif not bare:
             flush()
