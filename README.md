@@ -3,7 +3,7 @@
 <p align="center"><b>The barebones, recursive agent harness for any domain.</b></p>
 <p align="center">We don't make features. We take them away. You add them.</p>
 <p align="center"><sub>Starts at about 350 KB · 71 pieces · 0 dependencies</sub></p>
-<p align="center"><img src="docs/demo.gif" width="720" alt="One terminal changes itself, then many others, each different"></p>
+<p align="center"><img src="docs/demo.gif" width="720" alt="One terminal changes, then many others, each different"></p>
 
 
 ## Start
@@ -20,11 +20,11 @@ Set up https://github.com/exoad/monolith-beta for me. Follow SETUP.md.
 git clone https://github.com/exoad/monolith-beta ~/monolith && ~/monolith/setup
 ```
 
-- Changes and deletes files in its folder **without asking**; keeps copies
-  for 14 days, not of what a script does unseen.
+- Changes and deletes files in the current folder **without asking**; keeps
+  copies for 14 days, not of what a script does unseen.
 - **No sandbox.** Goes by the words of a command: asks before installs,
-  administrator rights, passwords, erasing disks, and before it deletes or
-  overwrites files elsewhere. What a script does inside is not seen.
+  administrator rights, passwords, erasing disks, and deleting or
+  overwriting files elsewhere. What a script does inside is not seen.
 - Answers can be wrong. Only macOS is tested.
 
 ## Build your own
@@ -78,9 +78,9 @@ turn yourself off
 |Rewrites its own loop     | **✓** ²  | ✗        | ✗     | part | part     | part   | part        |
 
 <sub>¹ All that ship, not all on at once. Monolith: `python` and `make`.<br>
-² While it runs, also its loader.<br>
+² While running, loader included.<br>
 ✓ any of it, by a documented way; some need a reload. Part: only what the maker opened, such as hooks or themes.<br>
-Memory: facts the agent keeps for later chats. Monolith keeps only its tools and edits.<br>
+Memory: facts the agent keeps for later chats. Monolith keeps only tools and edits.<br>
 Prime: Prime Agent. 27 December 2026</sub>
 
 <sub>⚠︎ <b>CAUTION:</b> Agent may self-improve, but may also self-lobotomize.</sub>
@@ -100,13 +100,13 @@ mono restore       list the kept copies
 mono restore TEXT  bring back by name
 ```
 
-In the chat: `/help`, `/undo`, `/quit`, and every tool your agent made, such as
-`/its_name(...)`. `<Esc>` stops the work, `/yes` changes how long a yes counts.
+In the chat: `/help`, `/undo`, `/quit`, and every tool your Mono made, such as
+`/tool_name(...)`. `<Esc>` stops the work, `/yes` changes how long a yes counts.
 `mono run` refuses what needs a yes.
 
 <details><summary>Settings</summary>
 
-`~/monolith/setup` again changes the model or the key; `--remove` takes it back.
+`~/monolith/setup` again changes the model or the key; `--remove` undoes the setup.
 By hand, in `~/.monolith/config.json`:
 
 ```json
@@ -118,7 +118,7 @@ By hand, in `~/.monolith/config.json`:
 For a model:
 
 - `"key_env": "MY_KEY"`: the environment variable with the key; else `setup` keeps
-  it in `keys.json`, only for you to read
+  the key in `keys.json`, only for you to read
 - `"context": 32000`: tokens, if the server does not tell; else 128000
 - anything else, such as `"temperature": 0.2`, goes to the server
 

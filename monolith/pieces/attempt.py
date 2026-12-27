@@ -240,6 +240,7 @@ def attempt(agent, name, wanted, why=""):
     item.pop("tail", None)
     item.update(running=False, seconds=time.monotonic() - item["started"])
     if own:
-        item["below"] = agent["items"][-1] is not item  # something stands under it already
+        after = next((i for i, x in enumerate(agent["items"]) if x is item), 0) + 1
+        item["below"] = item["output"].strip() in [str(x.get("text")).strip() for x in agent["items"][after:]]  # the answer it asked for stands there
     m.touch()
     return capped(item["output"], m.piece("model").cap(agent)) or ("(done, no output)" if item["ok"] else item["result"] or "failed")

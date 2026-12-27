@@ -8,7 +8,6 @@ import time
 # state, and the room that is kept for the time behind the call
 JOINT, SIDE, ROOM = "└ ", "│ ", 8
 LINES = {"error": "error", "warn": "warn"}  # failed, running or waiting; everything else is "border"
-MOST = 40  # rows of what the user's own Python gave
 KEEP, MANY = 3, 5  # an agent with more than MANY calls shows its last KEEP
 
 
@@ -277,7 +276,7 @@ def entry(one, width, before=(), place=None):
         part = re.findall(r"\d+(?:\.\d+)?%", "".join(s[0] for s in shown[-1])) if shown else []
         if part and words.startswith("running"):
             words = "running " + part[-1]  # the same number as in the line above it
-    elif it.get("ok") and not it.get("running") and not {out, shut} & is_open and (
+    elif it.get("ok") and not it.get("running") and not it.get("own") and not {out, shut} & is_open and (
             it.get("event") == "used" or single(it.get("code") or "") and one["text"].partition("(")[0] in (m.s.get("tools") or ())):  # a tool that the agent made
         window = [line([*before, [SIDE, state]], s, ("open", out)) for s in m.piece("window").kept(it, room)]
 
@@ -308,8 +307,12 @@ def entry(one, width, before=(), place=None):
         if below and it.get("running") or not (it.get("output") or any(c.get("diff") for c in it["calls"]) or it.get("running") and time.monotonic() - it["started"] > 0.3):
             return rows  # what gives nothing shows nothing; and no row comes and goes above other rows
         whole = [w if isinstance(w, list) else w["spans"] for w in result(one, room - 2)]
-        if it.get("ok") and len(whole) <= MOST and not below:  # as in a REPL: all that came out, if it is not too much
-            return rows + [line([*before, [JOINT if w is whole[-1] else SIDE, state]], w) for w in whole]
+        if it.get("ok") and not it.get("running") and not below:  # as in a REPL: all that came out, up to about a screen
+            most = max(12, m.s["ui"].get("size", (80, 24))[1] - 6)
+            act = ("open", out) if len(whole) > most else None
+            if act and out not in is_open:
+                whole = [*whole[:most - 1], [[f"{len(whole) - most + 1} more", "side"]]]
+            return rows + [line([*before, [JOINT if w is whole[-1] else SIDE, state]], w, act) for w in whole]
     words = middle(m.short(words), max(4, room - 2))
     end = [line([*before, [JOINT, state]], m.piece("mention").tint(words, tone) if words else [["None", "soft"]], act)]
     rows += window + (ease(end, one, tone) if one.get("live") else end)

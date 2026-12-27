@@ -148,6 +148,55 @@ class User(unittest.TestCase):
         again = m.new_agent(self.agent["id"], show=False)
         self.assertEqual((again["items"][-1]["output"], again["messages"]), ("late", self.agent["messages"]))
 
+    def test_all_that_came_out_is_shown(self):
+        m = self.ready("fine")
+        m.define("moon", "def moon(n=16):\n    'Draw.'\n    return '\\n'.join(f'line {i}.' for i in range(n))\n")
+        self.type("/moon()\r")
+        for later in ("", "hello\r"):  # and it stays, whatever comes after it
+            self.type(later)
+            self.assertEqual([f"line {i}." in self.shown() for i in range(16)], [True] * 16)
+        self.type("/moon(90)\r")
+        rows = lambda: ["".join(s[0] for s in r["spans"]) for r in m.transcript(80)]
+        self.shown()
+        self.assertIn("  └ 57 more", rows())
+        self.assertIn("  │ line 32.", rows())
+        self.assertNotIn("  │ line 33.", rows())
+        m.s["ui"]["open"].add(next(r["act"] for r in m.transcript(80) if "57 more" in str(r["spans"]))[1])
+        self.assertIn("  └ line 89.", rows())
+
+    def test_ctrl_o_stays_where_one_looks(self):
+        m = self.ready(*[py("print('a\\nb\\nc\\nd')"), "said"] * 12)
+        for i in range(12):
+            self.type(f"message {i}\r")
+
+        def settled():
+            for _ in range(30):
+                m.scroll("step"), m.frame("draw", 80, 24)
+            return "\n".join("".join(c[0] for c in line).rstrip() for line in m.frame("draw", 80, 24)[0])
+        settled()
+        for _ in range(2):  # opened, then closed
+            self.type("\x0f")
+            self.assertRegex(settled(), r"said\n[\s]*╭")
+            self.assertTrue(m.s["ui"]["follow"])
+        m.scroll("by", -20)
+        settled()
+        ui = m.s["ui"]
+        act = next(r["act"] for r in ui["rows_now"][ui["top"]:] if r.get("act"))
+        at = lambda: next(i for i, r in enumerate(ui["rows_now"]) if r.get("act") == act) - ui["top"]
+        before = at()
+        self.type("\x0f")
+        settled()
+        self.assertEqual(at(), before)
+
+    def test_an_agent_that_tries_things_takes_no_chat_away(self):
+        m = self.ready(py("a = m.new_agent(); m.turn(a, 'hello'); g = m.frame('draw', 40, 10)\nprint(a['child'], a is m.s['agent'])"), "inner", "ok",
+                       py("b = m.new_agent(show=True); print(b is m.s['agent'])"))
+        self.type("go\r")
+        self.assertEqual([x["output"] for x in self.agent["items"] if x["kind"] == "try"][0], "True False")
+        self.assertEqual(([x["text"] for x in self.agent["items"] if x["kind"] == "user"], m.s["agent"] is self.agent, len(m.sessions())), (["go"], True, 2))
+        self.type("/import time; new()\r")  # the user's own code does show it
+        self.assertIsNot(m.s["agent"], self.agent)
+
     def test_words_after_a_name_do_not_run_it(self):
         self.ready("ok")
         self.type("hello\r")

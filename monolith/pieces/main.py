@@ -97,6 +97,8 @@ def main():
     try:
         signals()
         m.menu("hint")  # a stored one that does not fit any more is taken back now, not in the middle of the work
+        old = "Your changed menu was for an older version and is put aside.", False
+        m.s["pending"] = list(dict.fromkeys(old if one[0].startswith("The changed menu failed") else one for one in m.s["pending"]))
         if len(words) == 2 and words[0] in ("undo", "remove"):
             said = getattr(m, words[0])(words[1])
             print(m.piece("tail").clean(re.sub(r"m\.(\w+)\('(\w+)'\)", r"`mono \1 \2`", said)))  # what to type here

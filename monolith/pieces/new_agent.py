@@ -2,8 +2,9 @@
 import os, time
 
 
-def new_agent(resume=None, show=True):
-    """Start an empty agent, or continue a saved session, and show it."""
+def new_agent(resume=None, show=None):
+    """Start an empty agent, or continue a saved session, and show it; one that an agent's code starts takes no chat away, unless show=True."""
+    show = getattr(m.s["local"], "agent", None) in (None, m.s.get("user")) if show is None else show
     try:
         folder = os.getcwd()
     except FileNotFoundError:

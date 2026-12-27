@@ -28,7 +28,7 @@ def table():
     if not started():
         return []
     try:
-        text = subprocess.run(["/bin/ps", "-axo", "pid=,ppid=,pgid=,stat=,command="], capture_output=True, text=True, timeout=5).stdout
+        text = subprocess.run(["/bin/ps", "-axo", "pid=,ppid=,pgid=,stat=,command="], capture_output=True, text=True, timeout=5, start_new_session=True).stdout  # ctrl+c must not cut it off
     except (OSError, subprocess.SubprocessError):
         text = ""
     if not text:

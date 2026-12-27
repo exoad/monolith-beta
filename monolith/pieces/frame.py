@@ -14,6 +14,7 @@ def frame(do=None, *args):
             ui[name] = value() if isinstance(value, type) else value
     m.composer("get")
     if do:
+        ui["looks"] = ui.get("looks") if do != "draw" else None  # whatever size was asked for, the next pass draws the real one
         return {"draw": layout, "event": event, "expand": expand}[do](ui, *args)
     one_pass(ui, m.term("read") or b"")
     return pause(ui, m.s["agent"], time.monotonic())
@@ -73,7 +74,7 @@ def one_pass(ui, data):
 
 def layout(ui, W, H):
     g, agent = m.draw("grid", W, H), m.s["agent"]
-    x, w = 0, max(8, W)
+    x, w, ui["size"] = 0, max(8, W), (W, H)
     lines = m.composer("height", w - 4, max(1, H // 3))
     y = max(0, H - lines - 2)  # the upper edge of the text box
     waiting = list(agent["queue"])[-3:]
@@ -716,7 +717,7 @@ def expand(ui):
     left = {row["act"] for row in now if row.get("act")}
     order = [*([here] if here is not None else []), *range(top, min(len(rows), top + ui["height"])), *range(min(top, len(rows)) - 1, -1, -1)]
     i = next((i for i in order if rows[i].get("act") in left), None)
-    if i is not None:  # this one stays where it is
+    if i is not None and (here is not None or not ui["follow"]):  # this one stays where it is; who is at the end stays there
         ui["pin"] = rows[i]["act"], i, max(0, i - top)
 
 
