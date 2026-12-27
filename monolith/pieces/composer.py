@@ -305,10 +305,11 @@ def height(e, width, limit):
 
 
 def colors(e):
-    """The color of every character of Python, or None for a message."""
+    """The color of every character of Python, and of a message with braces; None for any other."""
     text = e["text"]
     if not m.menu("code", text):
-        return None
+        inside = {i for start, end, *_ in m.piece("user")._braces(text) for i in range(start, end)} if "{" in text else ()
+        return inside and ["tool" if i in inside else "text" for i in range(len(text))]
     if (e.get("colors") or [None])[0] != text:
         name = re.match(r"/\w*", text)[0]
         out = ["tool"] * len(name) if name == "/" or callable(m.piece("user")._look(name[1:])) else ["tool"]

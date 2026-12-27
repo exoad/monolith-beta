@@ -48,6 +48,11 @@ class User(unittest.TestCase):
         self.assertIn("Traceback", bad["output"])
         self.assertRegex(self.shown(), r"  /x = 5\n\n  /x \* 2\n  └ 10\n[^x]*/_ \+ 1\n  └ 11\n")
 
+    def test_the_last_line_of_a_tool_stands_there_once(self):
+        self.ready(("facts", {}), "ok").define("facts", "def facts():\n    return 'one\\ntwo\\nthree'\n")
+        self.type("go\r")
+        self.assertIn("  facts()\n  │ one\n  │ two\n  └ three\n", self.shown())
+
     def test_a_message_is_a_call(self):
         self.ready("It is fine.", "One.", "Two.", "Three.", py("print(user.files, user.reply)"), "Seen.")
         self.type("how is it?\r")
@@ -196,6 +201,93 @@ class User(unittest.TestCase):
         self.assertEqual(([x["text"] for x in self.agent["items"] if x["kind"] == "user"], m.s["agent"] is self.agent, len(m.sessions())), (["go"], True, 2))
         self.type("/import time; new()\r")  # the user's own code does show it
         self.assertIsNot(m.s["agent"], self.agent)
+
+    def message(self, text, kept=True):
+        """What the model gets for this; with something in the box still there it was not sent."""
+        self.type(text + "\r")
+        self.assertEqual(self.m.s["ui"]["edit"]["text"] == "", kept, self.m.s["ui"]["say"])
+        return self.server.requests[-1]["messages"][-1]["content"]
+
+    def test_a_message_is_an_f_string(self):
+        m = self.ready(*["fine"] * 60)
+        m.define("get_mp3", "def get_mp3(url: str, folder='music'):\n    'Get a song.'\n    return url\n")
+        for code in ("files = ['a.csv', 'b.csv']", "n = 1", "many = list(range(412))", "name = 'Ada'", "d = {'a b': 'deep', 'long': 'x' * 3000}", "ran = []"):
+            self.type(f"/{code}\r")
+        for typed, sent in (("which of {files} are big?", "which of ['a.csv', 'b.csv'] are big?"), ("{files[0]} and {files[n]} {files[-1]}", "a.csv and b.csv b.csv"),
+                            ("hi {name}, not {{name}}", "hi Ada, not {name}"), ("take {get_mp3}", "take get_mp3(url, folder='music')"), ("{d['a b']} {n.real}", "deep 1")):
+            self.assertEqual(self.message(typed), sent)
+            self.assertEqual([(x["text"], x["sent"]) for x in self.agent["items"] if x["kind"] == "user"][-1], (typed, sent))
+        self.assertEqual(self.message("into dutch: {_}"), "into dutch: fine")
+        self.assertRegex(self.message("look at {many}"), r"^look at `user\.many` \(in python; list of 412, begins: \[0, 1, 2.* …\)$")
+        self.assertRegex(self.message("read {d['long']}"), r"^read `user\.d\['long'\]` \(in python; str of 3000, begins: xxx.* …\)$")
+        again = m.new_agent(self.agent["id"], show=False)
+        self.assertEqual((again["asks"], again["messages"]), (self.agent["asks"], self.agent["messages"]))
+        for text in ("{}", "{ files }", "{name is open", "a } {", "{gone} {{gone}}", '{"name": "x", "n": 1}', "{n, 2} {3} {id} {print}", "p { color: red }", "import {files, name} from 'x'",
+                     "{name:>5}", "a{2,3}", "{status} {user} {theme} {m}", "{ran.append(1)} {n + 1} {len(files)} {files[gone]}", "{[f for f in files]}"):
+            self.assertEqual(self.message(text), text)
+        self.assertEqual(m.s["user"]["space"]["ran"], [])
+        self.type("/agent('{name}')\r")
+        self.assertEqual(self.server.requests[-1]["messages"][-1]["content"], "{name}")
+        self.message("first {files[7]}", False)  # it stays in the box
+        self.assertEqual((m.s["ui"]["say"][0], m.s["ui"]["edit"]["text"]), ("IndexError: list index out of range", "first {files[7]}"))
+
+    def test_the_agent_hears_what_the_user_ran(self):
+        m = self.ready(*["fine"] * 30)
+        told = lambda: [x["content"] for x in self.server.requests[-1]["messages"][1:] if x["role"] == "user"]
+        self.message("hello")
+        self.assertEqual(told(), ["hello"])
+        for code in ("/x = 5", "/x * 2", "/x + gone", "/help()", "/copy('a')", "/yes('chat')", "/stop()"):
+            self.type(code + "\r")
+        self.assertEqual(len([r for r in self.server.requests if r["messages"][-1]["content"] == "hello"]), 1)  # nothing was asked by it
+        self.message("and now")
+        before, heard, text = told()
+        self.assertRegex(heard, r"^\[from the harness\] The user ran this [^\n]*\n\n/x = 5\n\n/x \* 2\n10\n\n/x \+ gone\nNameError: name 'gone' is not defined$")
+        self.assertEqual((before, text), ("hello", "and now"))
+        self.message("again")
+        self.assertEqual(told()[2:], ["and now", "again"])  # told once
+        self.type("/undo('prompt')\r"), self.type("/agent('count')\r"), self.type("/y = agent('more')\r")
+        self.message("next")
+        self.assertEqual([x.partition("\n\n")[2] or x for x in told()[4:]], ["/undo('prompt')\nprompt has no earlier version.", "count", "more", "/y = agent('more')", "next"])
+        self.type("/'old ' * 900\r"), self.type("/'mid ' * 200\r"), self.type("/'\\n'.join(map(str, range(700)))\r")
+        self.message("long")
+        heard = told()[-2]
+        self.assertLess(len(heard), 4500)
+        self.assertIn("\n0\n1\n2\n", heard)
+        self.assertIn("\n698\n699", heard)
+        self.assertIn("mid mid", heard)
+        self.assertRegex(heard, r"old old[^|]*characters left out[^|]*mid mid")
+        self.type("/z = 1\r")
+        again = m.new_agent(self.agent["id"])  # closed and opened: what was not told yet still is, the rest is not told twice
+        self.agent = again
+        self.message("back")
+        self.assertRegex(told()[-3], r"\n\n/z = 1$")
+        self.assertEqual(sum("/x = 5" in x for x in told()), 1)
+
+    def test_pasted_braces(self):
+        self.ready(*["fine"] * 9)
+        self.type("/name = 'Ada'\r")
+        paste = lambda text: self.message(f"\x1b[200~{text}\x1b[201~")
+        for text in ("{\n" + '  "name": "{name}",\n' * 12 + "}", "a {\n  color: red;\n}\nb { name }", "def f(name, x):\n    return f'{x} {name.upper()}'"):
+            self.assertEqual(paste(text), text)  # a long one is folded and never read
+        self.assertEqual(paste("print(f'{name}')"), "print(f'Ada')")  # a name that is there by chance: it has the color
+
+    def test_braces_are_seen_and_offered(self):
+        m = self.ready("fine")
+        self.type("/files = ['a']\r"), self.type("/fetch = 5\r")
+        self.type("use {")
+        self.assertIn("{files}   list  ['a']", self.shown())
+        self.type("fi\r")
+        self.assertEqual(m.s["ui"]["edit"]["text"], "use {files}")
+        self.type(" {gone}")
+        foot = [c for c in m.frame("draw", 80, 24)[0][-2] if c[0].strip(" │")]
+        self.assertEqual({c[1] for c in foot[3:10]}, {"tool"})
+        self.assertEqual({c[1] for c in foot[:3] + foot[10:]}, {"text"})
+        self.type("\r")
+        row = next(r for r in m.transcript(80) if r["act"] and r["bg"] == "band")
+        m.act(row["act"])
+        self.assertIn("use {files} {gone}\n    use ['a'] {gone}", self.shown())
+        self.type("{"), self.type("\r")
+        self.assertEqual(self.server.requests[-1]["messages"][-1]["content"], "{")  # enter alone sends
 
     def test_words_after_a_name_do_not_run_it(self):
         self.ready("ok")

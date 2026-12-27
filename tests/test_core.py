@@ -88,7 +88,7 @@ class Core(unittest.TestCase):
         m.s["agent"], m.s["ui"], seen, over = m.new_agent(), {}, set(), threading.Event()
         watch = threading.Thread(target=lambda: [seen.add((id(m.s["agent"]), id(m.s["ui"]), m.s["tty_out"])) for _ in iter(over.is_set, True)], daemon=True)
         watch.start()
-        self.assertTrue(m.selfdraw())
+        self.assertRegex(m.selfdraw(), r"(?s)  Hello\n.*Some bold words.*│ Ask anything.*Which\?")  # to be looked at
         (m.s["home"] / "pieces").mkdir(parents=True)
         (m.s["home"] / "pieces" / "status.py").write_text("def status(width):\n    return no_such_name, ''\n")
         with self.assertRaisesRegex(Exception, "The self-check failed: NameError: name 'no_such_name' is not defined"):

@@ -179,6 +179,10 @@ def paint(ui, g, rows, x, y, w, h):
                 g[yy][c] = g[yy][c][0], g[yy][c][1].replace("hint", "soft").replace("border", "soft"), "band"
         if plain:
             ui["painted"][1][id(row)] = row, g[yy][:]
+    ui["link"] = named(ui, rows, *ui["mouse"]) if ui["mouse"] and not ui["list"] and not ui["drag"] else None
+    if ui["link"] and ui["link"][3]:
+        line = g[ui["mouse"][1]]
+        line[x + ui["link"][1]:x + ui["link"][2]] = [(c, style + " underline", ground) for c, style, ground in line[x + ui["link"][1]:x + ui["link"][2]]]
 
 
 def edge(text):
@@ -189,8 +193,8 @@ def edge(text):
 def lift(row, a, b, chosen=False):
     """Under the mouse a row gets the ground of what is opened; chosen with a key it gets the band, and is bold."""
     for i in range(a, b):
-        if row[i][2] in ("base", "opened"):
-            row[i] = row[i][0], row[i][1].replace("hint", "soft").replace("border", "soft") + " bold" * chosen, "band" if chosen else "opened"
+        if row[i][2] in ("base", "opened") or chosen:
+            row[i] = row[i][0], row[i][1].replace("hint", "soft").replace("border", "soft") + " bold" * chosen, "band" if chosen and row[i][2] != "band" else "opened"
 
 
 def under(ui, rows, mx, my):
@@ -199,6 +203,13 @@ def under(ui, rows, mx, my):
     i, column = my - y + ui["top"], mx - x
     if y <= my < y + h and 0 <= i < len(rows) and 0 <= column < w:
         return rows[i].get("act")
+
+
+def named(ui, rows, mx, my):
+    """The file whose name stands at this place in the chat."""
+    x, y, w, h = ui["chat_at"]
+    i = my - y + ui["top"]
+    return m.link(rows[i], mx - x) if y <= my < y + h and 0 <= i < len(rows) else None
 
 
 def asking(ui, agent):
@@ -289,7 +300,7 @@ def box(ui, g, agent, x, y, w, lines):
     caret = m.composer("draw", g, x + 2, y + 1, w - 4, lines)
     zones.append((x + 1, y + 1, x + w - 1, foot, "text", (x + 2, y + 1)))
 
-    left, right = m.status(w)
+    left, right = (ui["link"][0], "") if ui["link"] else m.status(w)  # the whole path of the name under the mouse
     if right:
         put(x + w - 4 - m.draw("width", right), foot, " " + right + " ", "soft")
     room = w - 6 - (m.draw("width", right) + 3 if right else 0)
@@ -557,13 +568,18 @@ def leave(ui, e, twice):
 
 
 def send(ui, e):
-    text = m.composer("get")
+    text = m.composer("get").strip("\n")
     if text.strip() == ".." and ui["path"]:
         write("clear")
         return m.act(("up",))
     if m.menu("code", text):
         return m.menu("run")
-    m.send(text.strip("\n"))
+    if "{" in e["text"]:
+        try:
+            text = m.piece("user")._message(e)
+        except Exception as error:  # such as an index that is not there: the text stays
+            return m.piece("menu").say(f"{type(error).__name__}: {error}")
+    m.send(text)
     m.composer("remember", text)
     write("clear")
     e.update(undo=[], redo=[], unsaved=0.0)
@@ -770,6 +786,9 @@ def spot(ui, x, y):
 
 def click(ui, what, value, x, y):
     if what == "chat":
+        file = named(ui, ui.get("rows_now") or [], x, y)
+        if file and file[3]:
+            return m.piece("link").show(file[0])
         found = under(ui, ui.get("rows_now") or [], x, y)
         if found:
             act_on(ui, found)

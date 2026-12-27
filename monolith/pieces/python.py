@@ -28,7 +28,7 @@ def python(code, item):
         seen = space.setdefault("user", types.SimpleNamespace())
         if type(seen) is types.SimpleNamespace:  # what the level above has: its variables
             seen.__dict__.clear()
-            seen.__dict__.update({k: v for k, v in (m.s.get("user") or {"space": {}})["space"].items() if k[0] != "_" and k != "m"})
+            seen.__dict__.update({k: v for k, v in (m.s.get("user") or {"space": {}})["space"].items() if k == "_" or k[0] != "_" and k != "m"})
     sys.modules["m"] = m  # some models write `import m`
     tree = ast.parse(code, file)
     item["call"] = summary(tree, code)

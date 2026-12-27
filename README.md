@@ -2,7 +2,7 @@
 <h1 align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/logo-dark.svg"><img src="docs/logo-light.svg" width="340" alt="Monolith"></picture></h1>
 <p align="center"><b>The barebones, recursive agent harness for any domain.</b></p>
 <p align="center">We don't make features. We take them away. You add them.</p>
-<p align="center"><sub>Starts at about 350 KB · 71 pieces · 0 dependencies</sub></p>
+<p align="center"><sub>Starts at about 350 KB · 72 pieces · 0 dependencies</sub></p>
 <p align="center"><img src="docs/demo.gif" width="720" alt="One terminal changes, then many others, each different"></p>
 
 
@@ -56,6 +56,8 @@ turn yourself off
 /files = read(".")
 /for f in files: agent(f"check {f}")
 ```
+
+In a message, `{files}` is your variable: `which of {files} are too big?`
 
 ## Your agent doesn't need so much shit
 

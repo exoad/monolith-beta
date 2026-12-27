@@ -278,7 +278,7 @@ def entry(one, width, before=(), place=None):
             words = "running " + part[-1]  # the same number as in the line above it
     elif it.get("ok") and not it.get("running") and not it.get("own") and not {out, shut} & is_open and (
             it.get("event") == "used" or single(it.get("code") or "") and one["text"].partition("(")[0] in (m.s.get("tools") or ())):  # a tool that the agent made
-        window = [line([*before, [SIDE, state]], s, ("open", out)) for s in m.piece("window").kept(it, room)]
+        window = [line([*before, [SIDE, state]], s, ("open", out)) for s in m.piece("window").kept(it, room) if "".join(x[0] for x in s) != words]
 
     # the call, with its time behind it; a long argument makes room for them, and for more digits while they count
     size = sum(m.cells(s[0]) for s in spent)

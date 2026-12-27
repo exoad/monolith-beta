@@ -47,10 +47,13 @@ def loop_step(agent):
         texts, agent["queue"][:] = list(agent["queue"]), []
     if texts and not agent["child"] and m.piece("guard").until() != "chat":
         agent["allowed"].clear()  # a yes counted until this message
+    if texts and any(x.get("own") for x in agent["items"]) and (heard := m.piece("user")._heard(agent)):
+        agent["messages"].append({"role": "user", "content": heard})
     for text in texts:
-        m.touch({"kind": "user", "text": text}, agent)
-        agent["asks"].append(text)
-        agent["messages"].append({"role": "user", "content": text})
+        sent = getattr(text, "sent", text)  # with the values of what stands in {…}
+        m.touch({"kind": "user", "text": text, **({"sent": sent} if sent != text else {})}, agent)
+        agent["asks"].append(sent)
+        agent["messages"].append({"role": "user", "content": sent})
     notes, agent["notes"] = agent["notes"], []
     if notes:
         agent["messages"].append({"role": "user", "content": "[from the harness, not the user] " + "\n".join(notes)})

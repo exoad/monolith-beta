@@ -73,6 +73,25 @@ class Live(Case):
                 time.sleep(1)
                 self.assertEqual(Path("did").read_text(), did)
 
+    def test_a_stop_does_not_take_the_lock_along(self):
+        """Python 3.14 can end a thread between taking a lock and the `with` that gives it back; then the whole screen stands still."""
+        m = self.m
+        m.new_agent()
+        def busy():
+            try:
+                while True:
+                    m.touch()
+            except m.piece("attempt").Stopped:
+                pass
+        for _ in range(400):
+            thread = threading.Thread(target=busy, daemon=True)
+            thread.start()
+            time.sleep(0.0005)
+            m.piece("attempt").throw(thread, m.piece("attempt").Stopped)
+            thread.join(5)
+            self.assertTrue(m.s["lock"].acquire(timeout=1), "the lock is lost")
+            m.s["lock"].release()
+
     def test_a_program_does_not_get_the_keys(self):
         ask = "import os; print(os.getsid(0) == os.getpid())"
         code = f"import subprocess, sys\nprint(subprocess.run([sys.executable, '-c', {ask!r}], capture_output=True, text=True).stdout)"
@@ -341,7 +360,7 @@ class Itself(Case):
         self.assertNotEqual(first, narrow)
         for name, old, new, seen in (("markdown", '"•"', '"+"', "+ three"), ("entry", 'JOINT, SIDE, ROOM = "└ "', 'JOINT, SIDE, ROOM = "= "', "= 1"),
                                      ("draw", "    row = g[y]\n", "    row, text = g[y], text.replace('One', 'Eno')\n", "Eno two"),
-                                     ("transcript", '[["  ", "text"]] + s, "band")', '[["> ", "text"]] + s, "band")', "> count")):
+                                     ("transcript", '[["  ", "text"]] + s, "band", act)', '[["> ", "text"]] + s, "band", act)', "> count")):
             with self.subTest(piece=name):
                 m.edit(name, old, new)
                 self.assertEqual(page().count(seen), 3)

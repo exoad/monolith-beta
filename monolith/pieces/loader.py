@@ -227,6 +227,7 @@ class Monolith:
                 said = (done.stdout + done.stderr).strip()
                 why = said.splitlines()[-1][:300] if said else "no reason given"
                 raise Refused(f"{says} failed: {why}\n{said[-1500:]}")
+            return done.stdout
 
     def define(self, name, source):
         """Make or replace a piece. It is tested first, then live at once."""

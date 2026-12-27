@@ -59,7 +59,8 @@ def session_check():
 def selfcheck():
     """Returns 0 when making tools, a reply and a drawn screen all work; touches only a folder of its own."""
     if not m.checking():  # in a living program it would take the place of the model and the chat
-        return m._selfcheck() or 0
+        m._selfcheck()
+        return 0
     folder, home = os.getcwd(), m.s["home"]
     with tempfile.TemporaryDirectory() as own:
         try:

@@ -105,6 +105,8 @@ def work(agent, item, run):
                 print(f"The code of your tool {name} is m.show({name!r}).")
         plain = m.piece("outcome").plain if not item.get("own") else lambda text: text.split("\n")[0]
         item["result"] = getattr(error, "words", None) or plain(f"{type(error).__name__}: {error}")
+    while m.s["lock"]._is_owned():  # Python 3.14 can stop code between taking the lock and the `with` that gives it back
+        m.s["lock"].release()
     m.piece("watch").settle(item)
     m.piece("kept").tell()
 

@@ -83,7 +83,8 @@ def load(agent, name):
         if "item" in row:
             m.touch(row["item"], agent)
             if row["item"]["kind"] == "user":
-                agent["asks"].append(row["item"]["text"])
+                agent["heard"] = {x["n"] for x in agent["items"]}  # what the user ran before it was told then
+                agent["asks"].append(row["item"].get("sent") or row["item"]["text"])
         elif "messages" in row:
             agent["messages"][:] = row["messages"]
         elif "message" in row:

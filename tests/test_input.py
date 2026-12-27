@@ -9,7 +9,7 @@ import unittest
 import unittest.mock
 
 PIECES = pathlib.Path(__file__).resolve().parents[1] / "monolith" / "pieces"
-MINE = "theme term keys draw composer menu status scroll frame selfdraw copy cells wrap splash config user highlight tail entry guard quit".split()
+MINE = "theme term keys draw composer menu status scroll frame selfdraw copy cells wrap splash config user highlight tail entry guard quit link short".split()
 
 
 class Fake:
@@ -537,6 +537,79 @@ class Scroll(unittest.TestCase):
         self.m.scroll("by", -30)
         self.m.s["agent"]["items"] += [{"n": n, "kind": kind, "text": "x"} for n, kind in enumerate(("thought", "try", "done", "user", "text"), 2)]
         self.assertTrue(any("2 new messages " in line for line in self.show()))
+
+
+class Names(unittest.TestCase):
+    """The name of a file under the mouse: its path is shown, a click opens it."""
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.folder, self.m, self.ran = os.path.realpath(folder.name), Fake(), []
+        os.mkdir(self.folder + "/sub")
+        for name in ("demo.html", "run.command", "sub/My song.m4a", "deep.txt", "x.txt"):
+            pathlib.Path(self.folder, name).write_text("x")
+        os.chmod(self.folder + "/x.txt", 0o755)
+        os.symlink(self.folder + "/run.command", self.folder + "/trap.html")
+        self.m.s["agent"].update(cwd=self.folder, items=[{"n": 1, "kind": "done", "files": [{"path": "sub/My song.m4a"}]}])
+        space = self.m.s["live"]["link"]
+        space.update(subprocess=types.SimpleNamespace(run=lambda c, **k: self.ran.append(c[4:]), DEVNULL=None), sys=types.SimpleNamespace(platform="darwin"),
+                     shutil=types.SimpleNamespace(which=lambda name: name))
+        clean = unittest.mock.patch.dict(os.environ)
+        clean.start()
+        self.addCleanup(clean.stop)
+        for name in ("SSH_CONNECTION", "SSH_TTY"):
+            os.environ.pop(name, None)
+
+    def over(self, spans, column, act=None, kind="move"):
+        self.m.rows = [{"spans": spans, "bg": None, "act": act}]
+        self.m.ui["say"] = None
+        self.m.screen()
+        at = "%d;1" % (column + 1)
+        return self.m.type((b"\x1b[<35;%sM" if kind == "move" else b"\x1b[<0;%s" + b"M\x1b[<0;%s" + b"m") % ((at.encode(),) * (1 if kind == "move" else 2)))
+
+    def lines(self):
+        return "".join(c[0] for c in self.m.grid[0] if "underline" in c[1])
+
+    def test_hover(self):
+        plain = self.over([["  I made demo.html. Done", "text"]], 4)
+        self.assertNotIn(self.folder, plain[-1])
+        self.assertEqual(self.lines(), "")
+        self.assertIn("/demo.html", self.over([["  I made demo.html. Done", "text"]], 10, )[-1])
+        self.assertEqual(self.lines(), "demo.html")
+        self.assertIn("/sub/My song.m4a", self.m.link({"spans": [["日本 ", "text"], ["My song.m4a", "input"]]}, 8)[0])
+        self.assertEqual(self.m.link({"spans": [["su…/My song.m4a", "input"]]}, 3)[0], self.folder + "/sub/My song.m4a")
+        for text in ("gone.html", "https://a.b/demo.html", "sub", "demo…"):
+            self.assertIsNone(self.m.link({"spans": [[text, "text"]]}, len(text) - 1), text)
+        self.over([["  I made demo.html. Done", "text"]], 40)
+        self.assertEqual(self.m.screen(), plain)
+
+    def test_looked_up_once(self):
+        with unittest.mock.patch("os.path.isfile", side_effect=os.path.isfile) as asked:
+            self.over([["demo.html", "text"]], 2)
+            count = asked.call_count
+            self.m.screen(passes=5)
+            self.assertEqual(asked.call_count, count)
+
+    def test_click(self):
+        done, acts = self.ran, []
+        self.m.act = acts.append
+        for name, what in (("demo.html", ["open", "demo.html"]), ("run.command", ["open", "-R", "run.command"]), ("trap.html", ["open", "-R", "run.command"]),
+                           ("x.txt", ["open", "-R", "x.txt"])):
+            done.clear()
+            self.over([[name, "text"]], 2, ("open", ("file", 1)), "click")
+            self.assertEqual(done, [[*what[:-1], self.folder + "/" + what[-1]]])
+        self.m.type(b"\x1b[<0;3;1M\x1b[<0;3;1m")  # a double click opens once
+        self.assertEqual((len(done), acts), (1, []))
+        self.over([["demo.html", "text"], ["  +29", "add"]], 12, ("open", ("file", 1)), "click")
+        self.over([["demo.html", "text"]], 2, ("open", ("out", 1)), "click")  # a call: its row opens as before
+        self.assertEqual((len(done), len(acts)), (1, 2))
+
+    def test_over_ssh_the_path_is_copied(self):
+        os.environ["SSH_CONNECTION"] = "1"
+        self.over([["demo.html", "text"]], 2, None, "click")
+        self.assertEqual((self.ran, self.m.copied), ([], [self.folder + "/demo.html"]))
+        self.assertIn("copied", self.m.said)
 
 
 class Commands(unittest.TestCase):

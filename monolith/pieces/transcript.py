@@ -117,7 +117,9 @@ def draw(kind, it, key, width, live=False, place=None):
     if kind == "calls":
         return [row([["  ", "side"], *m.piece("window").cut(it, width - 4)], None, key)]
     if kind == "user":
-        return [row([["  ", "text"]] + s, "band") for s in fit([[it["text"].strip("\n"), "text bold"]], width - 4)]
+        act = key if it.get("sent") else None  # it opens to what the model got
+        rows = [row([["  ", "text"]] + s, "band", act) for s in fit([[it["text"].strip("\n"), "text bold"]], width - 4)]
+        return rows + (m.piece("entry").block([m.piece("detail").output(it["sent"], width - 6)], key, [["    ", "soft"]]) if act in is_open else [])
     if kind == "text":
         return m.markdown(it["text"], width - 4, it["n"], [["  ", "text"]])
     if kind == "notice":

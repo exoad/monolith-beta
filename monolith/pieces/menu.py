@@ -31,15 +31,15 @@ def code(text):
 
 
 def wanted(text, pos):
-    """The list for this text: (what it is for, what is searched, where that starts). For / names, for @ files, for a name
+    """The list for this text: (what it is for, what is searched, where that starts). For / and { names, for @ files, for a name
     what that function can be given; of /resume /quit what was typed last counts."""
     if code(text):
         found = re.match(r"/(\w+) +(.*)$", text)
         if found and m.piece("user")._choices(found[1]):
             return wanted(found[2], 0) if found[2][:1] == "/" else (found[1], found[2].strip(), 0)
         return ("/", text[1:], 0) if re.fullmatch(r"/\w*", text) else None
-    found = re.search(r"(?<!\S)@(\S*)$", text[:pos])
-    return found and ("@", found[1], found.start())
+    found = re.search(r"(?<!\S)(@)(\S*)$|(?<!\{)(\{)((?:[^\W\d]\w*)?)$", text[:pos])
+    return found and (found[1] or found[3], found[2] or found[4] or "", found.start())
 
 
 def typed():
@@ -48,7 +48,7 @@ def typed():
     now, want = ui.get("list"), e["back"] is None and e["text"] != ui.get("closed") and wanted(e["text"], e["pos"]) or None
     if not want or not now or (now["for"], now["search"], now["from"]) != want:
         ui["list"] = want and {"for": want[0], "search": want[1], "from": want[2], "on": 0, "top": 0, "chosen": False}
-        if want and want[0] in "/@" and not entries():
+        if want and want[0] in "/@{" and not entries():
             ui["list"] = None
 
 
@@ -58,12 +58,7 @@ def hint():
     found = e and code(e["text"]) and re.search(r"(?<![\w.])([^\W\d]\w*)\([^()]*$", e["text"][:e["pos"]])
     if not found:
         return ""
-    import inspect  # only for who types Python
-    try:
-        given = inspect.signature(m.piece("user")._look(found[1])).parameters.values()
-        return f"{found[1]}({', '.join(str(p.replace(annotation=p.empty)) for p in given)})"
-    except (TypeError, ValueError):
-        return ""
+    return m.piece("user")._signature(found[1], fn) if (fn := m.piece("user")._look(found[1])) else ""
 
 
 # ---- the entries: (name, description, what to type, value) ----
@@ -82,6 +77,14 @@ def names(search):
     return out
 
 
+def mentions(search):
+    """What {…} in a message can name: the user's variables and the agent's tools, and once something is typed all tools."""
+    import reprlib
+    user = m.piece("user")
+    return [("{%s}" % name, user._signature(name, value) if callable(value) else f"{type(value).__name__}  {reprlib.repr(value)}", "{%s}" % name, name)
+            for name in user._names() if name.startswith(search) and (search or name not in m.s["base"]) for value in [user._look(name)]]
+
+
 def files(folder):
     out, stop = [], time.monotonic() + 0.15
     for base, folders, some in os.walk(folder):
@@ -95,8 +98,8 @@ def files(folder):
 def entries():
     """What fits the search, best first. The whole list is read once."""
     ui, box = m.s["ui"], m.s["ui"]["list"]
-    if box["for"] == "/":
-        return names(box["search"])
+    if box["for"] in "/{":
+        return (names if box["for"] == "/" else mentions)(box["search"])
     if (ui.get("all") or [None])[0] != box["for"] or not box["search"]:
         ui["all"] = box["for"], files(m.s["agent"]["cwd"]) if box["for"] == "@" else m.piece("user")._choices(box["for"])()
     return match(ui["all"][1], box["search"])
@@ -182,9 +185,9 @@ def give_back(waiting):
 def finish(entry):
     """Complete the text with this entry."""
     box, e = m.s["ui"]["list"], m.s["ui"]["edit"]
-    if box["for"] == "@":
+    if box["for"] in "@{":
         e["mark"] = box["from"]
-        m.composer("type", entry[2] + " ")
+        m.composer("type", entry[2] + " " * (box["for"] == "@"))
         m.s["ui"]["list"] = None
     else:
         fill(entry[2] if box["for"] == "/" else f"/{box['for']} {entry[2]}")
@@ -193,7 +196,7 @@ def finish(entry):
 def back():
     """Close the list. A call that is whole goes with it, so that it does not stand in front of the next message."""
     ui, text = m.s["ui"], m.s["ui"]["edit"]["text"]
-    whole = ui["list"]["for"] not in "/@" or text == "/" or text[:1] == "/" and m.piece("user")._look(text[1:])
+    whole = ui["list"]["for"] not in "/@{" or text == "/" or text[:1] == "/" and m.piece("user")._look(text[1:])
     ui.update(list=None, closed=None if whole else text)
     if whole:
         m.composer("clear")
@@ -208,10 +211,10 @@ def key(name):
         box.update(on=(box["on"] + (1 if name == "down" else -1)) % max(1, len(found)), chosen=bool(found))
     elif name in ("pageup", "pagedown"):
         wheel(8 if name == "pagedown" else -8)
-    elif name == "tab" or name == "enter" and box["for"] == "@" or name == "right" and e["pos"] == len(e["text"]) and e["mark"] in (None, e["pos"]):
+    elif name == "tab" or name == "enter" and (box["for"] == "@" or box["for"] == "{" and (box["search"] or box["chosen"])) or name == "right" and e["pos"] == len(e["text"]) and e["mark"] in (None, e["pos"]):
         if found:
             finish(found[box["on"]])
-    elif name == "enter":
+    elif name == "enter" and box["for"] != "{":
         run()
     else:
         return False

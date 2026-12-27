@@ -1,6 +1,6 @@
 """The user's own REPL, the first level: what is typed after "/" runs here as Python. Every function of this file without a
 _ in front is there by its name, like all tools and pieces. One with `-> None`, here or a piece, acts on the screen: it runs at
-once and leaves no row. What a parameter has behind its colon lists what it can be given: (name, description, what to type, value)."""
+once and leaves no row; one of this file with `-> str` only tells the user something, and the agent does not hear of it. What a parameter has behind its colon lists what it can be given: (name, description, what to type, value)."""
 import ast, builtins, difflib, inspect, keyword, os, re, threading, time, types
 
 HELP = """/                     Python, with every tool and part by name: /quit, /undo theme, /x = 5
@@ -9,6 +9,7 @@ HELP = """/                     Python, with every tool and part by name: /quit,
 <Esc>                 let go of what is chosen, stop the work, or close the list
 <Up>                  earlier messages, or take back a waiting one
 @                     the name of a file
+{name}                your variable, in a message; {{name}} is only text
 <Tab>, <S-Tab>        choose something in the chat: <Up> and <Down> move, <CR> opens it
 <C-o>                 open or close everything
 <M-Up>, <M-Down>      from message to message
@@ -26,6 +27,7 @@ def _me():
     if "user" not in m.s:
         m.s["user"] = m.new_agent(show=False)
     space = m.s["user"]["space"]
+    space.setdefault("__name__", "__python__")
     space.setdefault("__builtins__", {}).update({**vars(builtins), **{name: m._handle(name) for name in m.s["source"]}, **_own(), "m": m})
     last = next((x for x in reversed(m.s["agent"]["items"]) if x["kind"] == "text" or x.get("own")), {})
     if last.get("kind") == "text":
@@ -64,6 +66,13 @@ def _choices(name):
     return first if isinstance(first, types.FunctionType) else None
 
 
+def _signature(name, fn):
+    try:
+        return f"{name}({', '.join(str(p.replace(annotation=p.empty)) for p in inspect.signature(fn).parameters.values())})"
+    except (TypeError, ValueError):
+        return name
+
+
 def _working():
     """Since when something of the user's runs; what is over at once does not count."""
     me = m.s.get("user")
@@ -84,6 +93,34 @@ def _wrong(code):
     elif broken and "\n" not in code and re.match(r" +[^\s=]", rest) and callable(_look(name)):
         return f"Write it as /{name}({m.piece('entry').quoted(rest)})" if _wants(name) else f"/{name} takes nothing after it."
     return broken
+
+
+def _names():
+    """What braces can name: the user's variables, `_`, and the tools."""
+    return [*(name for name in _me()["space"] if name[:2] != "__" and name != "m"), *sorted({*m.s["tools"], *m.s["bare"]})]
+
+
+def _braces(text):
+    """[(start, end, code, True for {{…}})] of what counts: files, files[0], d["a"], _.name, if all the names exist. They point, nothing is run."""
+    name = r"[^\W\d]\w*(?:\.[^\W\d]\w*|\[(?:-?\d+|'[^'\n]*'|\"[^\"\n]*\"|[^\W\d]\w*)\])*"
+    known, found = _names(), re.finditer(r"\{\{(%s)\}\}|\{(%s)\}" % (name, name), text)
+    return [(k.start(), k.end(), k[1] or k[2], bool(k[1])) for k in found if all(name in known for name in re.findall(r"(?:^|\[)([^\W\d]\w*)", k[1] or k[2]))]
+
+
+def _told(code):
+    """A value as the model gets it: a short one whole, a long one by its name, a function by its parameters."""
+    value = eval(code, _me()["space"])
+    text = _signature(code, value) if inspect.isroutine(value) else value if isinstance(value, str) else repr(value)
+    long = len(text) > 2000 or isinstance(value, (list, tuple, dict, set)) and len(value) > 50
+    return text if not long else f"`user.{code}` (in python; {type(value).__name__}{f' of {len(value)}' if hasattr(value, '__len__') else ''}, begins: {text[:300]} …)"
+
+
+def _message(e):
+    """The message in the box as it was typed; its .sent is what the model gets."""
+    whole, sent, at = m.piece("composer").whole, "", 0
+    for start, end, code, two in _braces(e["text"]):
+        sent, at = sent + whole(e, at, start) + ("{%s}" % code if two else _told(code)), end
+    return type("Message", (str,), {"sent": (sent + whole(e, at)).strip("\n")})(whole(e).strip("\n"))
 
 
 def user(code):
@@ -121,6 +158,20 @@ def _work(me, chat, code):
             if not chat["busy"]:  # else the agent saves it at its next step
                 m.session(chat)
         m.touch()
+
+
+def _heard(agent, most=4000):
+    """What the user ran since the last message, for the agent: the code and what came out, the newest first of all."""
+    known, out = agent.setdefault("heard", set()), []
+    for it in reversed([x for x in agent["items"] if x.get("own") and not x["running"] and x["n"] not in known]):
+        known.add(it["n"])
+        fn, asked = _own().get(it["code"].partition("(")[0]), any(c["name"] == "agent" and not c.get("agents") for c in it["calls"])
+        if most < 1 or fn and inspect.signature(fn).return_annotation is str or asked and it["code"].startswith("agent("):
+            continue
+        said = "" if asked else it["output"] if it["ok"] else it["result"] or "stopped"  # what it asked this agent stands there already
+        out.append(m.piece("attempt").capped(f"/{it['code']}\n{said}".strip(), max(most, 200)))
+        most -= len(out[-1])
+    return out and "[from the harness] The user ran this after \"/\", in Python of their own. x there is user.x in yours, the last value is user._:\n\n" + "\n\n".join(out[::-1])
 
 
 # ---- what can be picked ----
@@ -174,20 +225,20 @@ def resume(chat: _chats) -> None:
     _switch(chat)
 
 
-def model(name: _models):
+def model(name: _models) -> str:
     """Choose which model answers."""
     m.set_model(name)
     return f"The model is now {name}."
 
 
-def yes(how: _ways):
+def yes(how: _ways) -> str:
     """Choose how long your yes counts when the agent asks."""
     said = f"Your yes now counts {m.piece('guard').UNTIL[how]}."
     m.config({"yes": how})
     return said
 
 
-def tools(name: _parts):
+def tools(name: _parts) -> str:
     """Look at the agent's tools and every other part of Monolith."""
     return m.show(name)
 
@@ -198,7 +249,7 @@ def undo(name: _changed):
     return f"The previous version of {name} is back." if "before" in said else said.split(";")[0] + "."
 
 
-def stop():
+def stop() -> str:
     """End the programs that are still running."""
     said, m.s["ui"]["alive"] = m.stop_programs(), None
     for item in m.s["agent"]["items"] if not m.programs() else ():
@@ -207,7 +258,7 @@ def stop():
     return "Ended: " + ", ".join(said) if said else "No programs are running."
 
 
-def help(what=None):
+def help(what=None) -> str:
     """Show the keys, or what a function does."""
     return HELP if what is None else f"{what.__name__}{inspect.signature(what)}\n{inspect.getdoc(what) or ''}"
 

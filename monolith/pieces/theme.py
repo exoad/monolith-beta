@@ -1,5 +1,5 @@
-"""The colors: three greys for plain words and one color for each job. tests/test_visible.py checks that they can be told
-apart, also by people with a color weakness. Change one here and the whole screen follows."""
+"""The colors: three greys for plain words and one color for each job, to be told apart also by people with a color
+weakness. Change one here and the whole screen follows."""
 
 SCALE = {
     # grounds: the page, what was opened, your message and the chosen row; and the changed lines of a file

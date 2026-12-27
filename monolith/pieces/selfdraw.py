@@ -1,11 +1,11 @@
-"""Draws the screen off screen with made-up data and raises on any error: the check before a change goes live."""
+"""Draws the screen with a made-up chat, in another process, and gives it as text: to see a change, and the check before it goes live."""
 import os, time
 
 
 def selfdraw():
-    """Returns True, or raises what went wrong."""
-    if not m.checking():  # the screen of a living program would show the made-up chat: another process draws it
-        return m.selfcheck() == 0
+    """Returns the screen as text, first alone and then with a question, or raises what went wrong."""
+    if not m.checking():  # with the made-up chat in m.s the living screen would stand still
+        return m._selfcheck()
     m.s["tty_out"] = os.open(os.devnull, os.O_WRONLY)  # colors are only used when it is sent
     items = [{"n": 1, "kind": "user", "text": "Hello"}, {"n": 2, "kind": "text", "text": "# Title\n\nSome **bold** words.", "done": True},
              {"n": 3, "kind": "notice", "text": "A notice", "error": True},
@@ -23,6 +23,8 @@ def selfdraw():
                 m.menu("typed")
                 grid, caret = m.frame("draw", w, h)
                 assert len(grid) == h and all(len(row) == w for row in grid), "the grid has the wrong size"
+                if w == 100 and some and not text:
+                    print("\n".join("".join(cell[0] for cell in row).rstrip() for row in grid))
                 m.draw("send", grid, caret, True)
             m.composer("clear")
             m.s["ui"]["list"] = None
