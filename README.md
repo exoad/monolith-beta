@@ -1,4 +1,4 @@
-<p align="center"><img src="docs/pillar.svg" width="80" alt=""></p>
+<p align="center"><img src="docs/pillar.png" width="80" alt=""></p>
 <h1 align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/logo-dark.svg"><img src="docs/logo-light.svg" width="340" alt="Monolith"></picture></h1>
 <p align="center"><b>The barebones, recursive agent harness for any domain.</b></p>
 <p align="center">We don't make features. We take them away. You add them.</p>
