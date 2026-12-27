@@ -28,11 +28,21 @@ git clone https://github.com/exoad/monolith-beta ~/monolith && ~/monolith/setup
 
 ## Build your own
 
-In the chat:
+Type `mono`, then this first:
 
 ```text
+Read your own pieces. Then ask me, one at a time:
+what I'll use you for, how you should talk, and how you should look.
+Then rewrite yourself while I watch: your prompt, your colors,
+one new slash command and one tool I'll actually need.
+Tell me what you changed and how to undo it.
+```
+
+Then whatever is missing:
+
+```text
+build yourself a memory
 always answer in Dutch
-stop after 20 steps
 ask me before every git commit
 use the Nord colors
 turn yourself off
@@ -42,22 +52,27 @@ turn yourself off
 
 <div align="center">
 
-|                            | Monolith | FreeHand | Prime | pi   | opencode | Codex | Claude Code|
-|:-------------------------- | :------: | :------: | :---: | :--: | :------: | :---: | :---------:|
-|Built-in tools ¹            | 2        | 1–2      | 1     | 8    | 14+      | 10+   | 60+        |
-|MCP                         | ✗        | ✓        | ✓     | ✓    | ✓        | ✓     | ✓          |
-|Plugins or extensions       | ✗        | ✗        | ✓     | ✓    | ✓        | ✓     | ✓          |
-|Event hooks                 | ✗        | ✓        | ✗     | ✓    | ✓        | ✓     | ✓          |
-|Skills                      | ✗        | ✓        | ✓     | ✓    | ✓        | ✓     | ✓          |
-|Plan mode                   | ✗        | ✗        | ✗     | ✗    | ✓        | ✓     | ✓          |
-|Web search tool             | ✗        | ✗        | skill | ✗    | ✓        | ✓     | ✓          |
-|Sandbox                     | ✗        | ✗        | ✗     | ✗    | ✗        | ✓     | opt-in     |
-|1st-party self-modification | **✓** ²  | part     | part  | part | part     | part  | part       |
+|                          | Monolith | FreeHand | Prime | pi   | opencode | Codex  | Claude Code |
+|:------------------------ | :------: | :------: | :---: | :--: | :------: | :----: | :---------: |
+|Built-in tools ¹          | 2        | 1–2      | 1     | 10   | 14+      | 10+    | 55+         |
+|MCP                       | ✗        | ✓        | ✓     | ✓    | ✓        | ✓      | ✓           |
+|Plugins or extensions     | ✗        | ✗        | part  | ✓    | ✓        | ✓      | ✓           |
+|Event hooks               | ✗        | ✓        | ✗     | ✓    | ✓        | ✓      | ✓           |
+|Skills                    | ✗        | ✓        | ✓     | ✓    | ✓        | ✓      | ✓           |
+|Memory                    | ✗        | ✗        | ✓     | ✗    | opt-in   | opt-in | ✓           |
+|Plan mode                 | ✗        | ✗        | ✗     | ✗    | ✓        | ✓      | ✓           |
+|Web search tool           | ✗        | ✗        | skill | ✗    | ✓        | ✓      | ✓           |
+|Sandbox                   | ✗        | ✗        | ✗     | ✗    | ✗        | ✓      | opt-in      |
+|Rewrites its own tools    | ✓        | part     | part  | ✓    | ✓        | part   | ✓           |
+|Rewrites its own prompt   | ✓        | ✗        | part  | ✓    | ✓        | part   | ✓           |
+|Rewrites its own interface| ✓        | ✗        | part  | part | part     | part   | part        |
+|Rewrites its own loop     | **✓** ²  | ✗        | ✗     | part | part     | part   | part        |
 
 <sub>¹ All that ship, not all on at once. Monolith: `python` and `make`.<br>
-² Its tools, prompt, loop, screen and loader, while it runs.<br>
-Part: add-ons, skills, notes or context, not loop or loader.<br>
-Prime: Prime Agent. 26 December 2026</sub>
+² While it runs, also its loader.<br>
+✓ any of it, by a documented way; some need a reload. Part: only what the maker opened, such as hooks or themes.<br>
+Memory: facts the agent keeps for later chats. Monolith keeps only its tools and edits.<br>
+Prime: Prime Agent. 27 December 2026</sub>
 
 <sub>⚠︎ <b>CAUTION:</b> Agent may self-improve, but may also self-lobotomize.</sub>
 
