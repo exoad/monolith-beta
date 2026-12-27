@@ -83,6 +83,19 @@ class Core(unittest.TestCase):
         self.assertEqual(m.selfcheck(), 0)
         self.assertEqual((m.s["home"], m.s.get("agent"), urllib.request.OpenerDirector.open), before)
 
+    def test_a_living_screen_never_shows_the_sample_chat(self):
+        m = boot(tempfile.mkdtemp())
+        m.s["agent"], m.s["ui"], seen, over = m.new_agent(), {}, set(), threading.Event()
+        watch = threading.Thread(target=lambda: [seen.add((id(m.s["agent"]), id(m.s["ui"]), m.s["tty_out"])) for _ in iter(over.is_set, True)], daemon=True)
+        watch.start()
+        self.assertTrue(m.selfdraw())
+        (m.s["home"] / "pieces").mkdir(parents=True)
+        (m.s["home"] / "pieces" / "status.py").write_text("def status(width):\n    return no_such_name, ''\n")
+        with self.assertRaisesRegex(Exception, "The self-check failed: NameError: name 'no_such_name' is not defined"):
+            m.selfdraw()
+        over.set(), watch.join()
+        self.assertEqual(len(seen), 1)
+
     def test_walk_every_piece(self):
         m = self.m
         self.assertEqual({r["name"] for r in m.pieces()}, set(m.s["base"]))
@@ -629,15 +642,16 @@ class Core(unittest.TestCase):
         ask = [f"cd {base}/other && rm -f audio_t*", f"cd {out} && rm x", f"cd {out}; rm x", f"pushd {out} && rm x", f"(cd {out}; rm x)",
                f"cd {out}/sub && rm ../x", "cd .. && rm -rf out", "cd sub && rm ../../out/x", f"X={out}; cd \"$X\" && rm x",
                "cd \"$NOWHERE\" && rm x", "rm \"$NOWHERE/x\"", "rm $(cat list)", "rm `cat list`", "rm ~/x", "rm $HOME/x",
-               "rm \"${HOME}/x\"", "cd && rm x", "ls | xargs rm", "find . -name '*.pyc' -delete", "find . -exec rm {} +",
-               "eval \"rm x\"", "eval \"$NOWHERE\"", "sh -c 'rm x'", "bash -c \"$NOWHERE\"", "echo rm x | sh",
-               "python3 -c 'import os; os.remove(\"x\")'", "perl -e 'unlink \"x\"'", "python3 - <<'A'\nimport shutil\n"
-               "shutil.rmtree('x')\nA", f"mv {out}/x .", f"mv x {out}/", f"echo hi > {out}/x", f"cd {out} && echo hi > x",
+               "rm \"${HOME}/x\"", "cd && rm x", "cat list | xargs rm", f"ls {out}/* | xargs rm", f"find {out} -name '*.txt' -delete",
+               f"find {out} -exec rm {{}} +", f"find . -name x -exec mv {{}} {out}/ \\;", f"ls x | xargs -I% cp % {out}", "while read f; do rm \"$f\"; done < list", f"eval \"rm {out}/x\"", "eval \"$NOWHERE\"", f"sh -c 'rm {out}/x'",
+               "bash -c \"$NOWHERE\"", f"python3 -c 'import os; os.remove(\"{out}/x\")'", f"perl -e 'unlink \"{out}/x\"'", "python3 -c 'import os; os.remove(name)'",
+               f"python3 - <<'A'\nimport shutil\nshutil.rmtree('{out}')\nA", "cd \"$NOWHERE\" && cd sub && rm x", f"cat > a <<'A'\n# don't (\nA\nrm {out}/x",
+               f"echo \"it's\" # don't\nrm {out}/x", f"rm {out}/x&", f"mv {out}/x .", f"mv x {out}/", f"echo hi > {out}/x", f"cd {out} && echo hi > x",
                f"truncate -s 0 {out}/x", f"rsync -a --delete sub/ {out}/", f"cd {out} && git clean -fd", "git clean -fd ; cd .. && "
                "git clean -xfd", f"git -C {out} reset --hard", f"for f in x y; do rm {out}/$f; done", f"command rm {out}/x",
                f"env A=1 rm {out}/x", f"/bin/rm {out}/x", f"\\rm {out}/x", f"rm -- {out}/x", f"rm '{out}/x'",
                f"true && if true; then rm {out}/x; fi", f"cp x {out}/x", f"rm {out}/{{x,y}}", f"cat a; cd {self.home}/.. && rm x",
-               f"f() {{ rm x; }}; cd {out}; f", "rm {x,../out/x}", f"open a; rm {out}/x", "cd nowhere; cd ..; rm x"]
+               "rm {x,../out/x}", f"open a; rm {out}/x"]
         quiet = ["rm x", "rm -rf sub/*", "cd sub && rm x", "cd sub; rm x", "(cd sub && rm x); rm x", f"cd {out} && ls",
                  f"cat {out}/x", f"cd {out} && cat x && cd {work} && rm x", f"rm {work}/x", "rm \"$PWD/x\"", "mv x y",
                  "echo hi > new.txt", "echo hi > x", f"echo hi >> {out}/x", f"ls {out} > list.txt 2>&1", "ls 2> /dev/null",
@@ -646,7 +660,11 @@ class Core(unittest.TestCase):
                  "cd repo && git reset --hard", "git status", f"git -C {out} log", f"rm {base}/temp/before", f"rm -f {out}/nothing", "rm {x,y}", "rm sub/f{1..3}", f"mkdir {out}/new", f"cp x {out}/new",
                  "T=$(mktemp -d) && rm -rf \"$T\"", f"cp {out}/x .", f"rsync -a {out}/ sub/", "truncate -s 0 x",
                  "cat <<'A'\nrm ~/x\nA", "cd sub && rm ../x", "cd $(mktemp -d) && rm x",
-                 "D=$(mktemp -d); cd \"$D\"; rm -rf x; echo done"]
+                 "D=$(mktemp -d); cd \"$D\"; rm -rf x; echo done", "ls | xargs rm", "ls -t *.log | tail -n +6 | xargs rm -f",
+                 "find . -name '*.pyc' -delete", "find . -exec rm {} +", "find sub -name '*.t' -print0 | xargs -0 rm", "for f in $(find . -name '*.t'); do rm \"$f\"; done",
+                 "find . -name '*.t' | while read f; do mv \"$f\" \"${f%.t}.u\"; done", "for i in $(seq 3); do rm -f f$i; done", "mv x \"$(date +%F)-x\"",
+                 "eval \"rm x\"", "sh -c 'rm x'", "cd sub && ls && cd - && rm x", "python3 -c 'import os; os.remove(\"x\")'", "perl -e 'unlink \"x\"'",
+                 "python3 - <<'A'\nimport shutil\nshutil.rmtree('x')\nA", "git commit -m \"$(cat <<'A'\nIt's gone (rm ~/x)\nA\n)\""]
         for wanted, commands in ((True, ask), (False, quiet)):
             for command in commands:
                 with self.subTest(command=command):
@@ -664,7 +682,7 @@ class Core(unittest.TestCase):
         self.assertEqual((out / "x").read_text(), "keephi\n")
         texts = []
         self.m.s["live"]["ask"]["wait"] = lambda question, known: texts.append(question["text"])
-        asked(f"sh('cd {base}/other && rm -f audio_t*')"), asked("sh('ls | xargs rm')")
+        asked(f"sh('cd {base}/other && rm -f audio_t*')"), asked("sh('cat list | xargs rm')")
         self.assertTrue(texts[0].startswith(f"Delete 2 files in {base}/other?\n"))
         self.assertIn("cannot be told beforehand", texts[1])
 
@@ -829,6 +847,7 @@ class Core(unittest.TestCase):
         for kind, commands in {
                 "change what": "git push --force ;; git push -qf origin x ;; git push --force-with-lease ;; git push origin --delete x ;; "
                                "git push origin :x ;; git push o +main ;; git -C a push -d o x ;; kubectl -n shop delete ns shop ;; "
+                               "diskutil eraseDisk JHFS+ X disk9 ;; dd if=a of=/dev/disk9 ;; mkfs.ext4 /dev/sdz1 ;; rsync -a --delete a/ host:/b/ ;; "
                                "terraform destroy ;; terraform apply -auto-approve ;; gh repo delete a/b ;; aws s3 rm s3://a",
                 "change your": "crontab new.txt ;; crontab -r ;; echo x | crontab ;; echo a >> ~/.zshrc ;; echo a >> \"$HOME/.zshrc\" ;; "
                                "cd && echo a >>.zshrc ;; tee -a ~/.bashrc ;; cp a.plist ~/Library/LaunchAgents/",

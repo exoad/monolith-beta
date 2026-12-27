@@ -7,6 +7,7 @@ sys.path[:0] = [str(ROOT), str(ROOT / "tests")]
 import test_core
 from fake_server import rows
 from test_core import boot, make, py
+from test_crash import picture
 from test_input import Fake, row
 
 
@@ -355,6 +356,41 @@ class Itself(Case):
         m.edit("theme", '"base": "0c0c0f"', '"base": "0d0d10"')
         m.draw("send", *m.frame("draw", 80, 40))
         self.assertGreaterEqual(os.read(out, 65536).count(b"48;5;233"), 40)
+
+    def test_what_is_drawn_over_the_chat_leaves_no_trail(self):
+        """A piece that writes a moving sign on the grid: every picture on the terminal has it exactly once."""
+        m, wrote = self.m, []
+        m.config({"yes": "message", "splash": False})
+        m.new_agent()
+        m._function("term")
+        m.s["live"]["term"]["term"] = lambda do, arg=None: wrote.append(arg) if do == "write" else {"size": (80, 24), "read": b""}.get(do)
+        sign = "m.s['at'] = m.s.get('at', 0) + 1\n    g[4][m.s['at'] % 30] = '@', 'text', 'base'\n"
+        for name, old, new in (("frame", "    return g, caret\n", f"    {sign}    return g, caret\n"),
+                               ("frame", "    cover(ui, g, x, 0, w, h)\n", f"    {sign}    cover(ui, g, x, 0, w, h)\n"),
+                               ("draw", "    ui, table, depth, pens = m.s", f"    {sign}    ui, table, depth, pens = m.s")):
+            m.edit(name, old, new)
+            for state in ("idle", "streaming", "waiting", "scrolled"):
+                with self.subTest(piece=name, where=old.strip(), state=state):
+                    agent = m.new_agent()
+                    m.s["ui"], m.s["at"] = {}, 0
+                    for n in range(9):
+                        m.touch({"kind": "user", "text": "count"}, agent)
+                        m.touch({"kind": "text", "text": "One **two**\n\n- three\n- four", "done": True}, agent)
+                    agent.update(busy=state in ("streaming", "waiting"), started=time.monotonic())
+                    wrote.clear()
+                    for step in range(12):
+                        if state == "streaming":
+                            agent["items"][-1]["text"] += " and more" * 3
+                            m.touch()
+                        elif state == "scrolled":
+                            m.frame("event", ("wheel", 5, 5, -1))
+                        elif state == "idle":
+                            m.s["ui"]["dirty"] = True
+                        time.sleep(0.045 if state == "waiting" else 0)
+                        m.frame()
+                        shown = picture("".join(wrote).encode(), 80, 24)
+                        self.assertEqual(sum(c == "@" for row in shown for c, _ in row), 1, step)
+            m.undo(name)
 
     def test_it_sleeps_until_something_happens(self):
         m = self.m

@@ -146,7 +146,7 @@ def send(g, caret, everything=False):
         a, b = 0, len(row) - 1
         if not whole and len(before[y]) == len(row):
             old = before[y]
-            if old is row or old == row:
+            if old == row:
                 continue
             while old[a] == row[a]:
                 a += 1

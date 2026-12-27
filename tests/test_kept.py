@@ -37,7 +37,8 @@ class Kept(unittest.TestCase):
                 "write('a.txt', 'x')": "changed", "replace('a.txt', 'on', 'x')": "changed", "open('a.txt', 'a').write('x')": "changed", "os.truncate('a.txt', 1)": "changed",
                 "open('new', 'w').write('x'); os.replace('new', 'a.txt')": "changed", "open('new', 'w').write('x'); shutil.copy('new', 'a.txt')": "changed",
                 "sh('rm a.txt')": "deleted", "sh('rm -rf sub')": "deleted", "sh('rm *.txt')": "deleted", "sh('echo x > a.txt')": "changed", "sh('mv b.txt a.txt')": "changed",
-                "sh('cp b.txt a.txt')": "changed", "sh('cat b.txt > a.txt')": "changed", "os.system('rm a.txt')": "deleted", "subprocess.run(['rm', 'a.txt'])": "deleted",
+                "sh('cp b.txt a.txt')": "changed", "sh('cat b.txt > a.txt')": "changed", "os.system('rm a.txt')": "deleted", "sh(\"find . -name '*.txt' -delete\")": "deleted", "sh('find sub -type f | xargs rm')": "deleted", "sh('ls *.txt | xargs rm')": "deleted",
+                "sh('for f in *.txt; do rm \"$f\"; done')": "deleted", "sh(\"python3 -c 'import os; os.remove(\\\"a.txt\\\")'\")": "deleted", "sh('sort -r -o a.txt b.txt')": "changed", "subprocess.run(['rm', 'a.txt'])": "deleted",
                 "with zipfile.ZipFile('z.zip', 'w') as z: z.writestr('a.txt', 'x')\nzipfile.ZipFile('z.zip').extractall()": "changed", "os.chdir('sub'); os.remove('deep/c.txt'); os.chdir('..')": "deleted"}
         for code, word in ways.items():
             with self.subTest(code):

@@ -22,8 +22,9 @@ git clone https://github.com/exoad/monolith-beta ~/monolith && ~/monolith/setup
 
 - Changes and deletes files in its folder **without asking**; keeps copies
   for 14 days, not of what a script does unseen.
-- **No sandbox.** Asks before installs, administrator rights, passwords,
-  files elsewhere.
+- **No sandbox.** Goes by the words of a command: asks before installs,
+  administrator rights, passwords, erasing disks, and before it deletes or
+  overwrites files elsewhere. What a script does inside is not seen.
 - Answers can be wrong. Only macOS is tested.
 
 ## Build your own
@@ -118,13 +119,13 @@ For a model:
 
 - `"key_env": "MY_KEY"`: the environment variable with the key; else `setup` keeps
   it in `keys.json`, only for you to read
-- `"context": 32000`: tokens, if the server does not tell
+- `"context": 32000`: tokens, if the server does not tell; else 128000
 - anything else, such as `"temperature": 0.2`, goes to the server
 
 Beside `"models"`:
 
 - `"kept": [14, 5]`: copies for 14 days, up to 5 GB; `0` for none, deletes all
-- `"patience": 600`: seconds until `mono run` stops code that only computes; `0` for never
+- `"patience": 60`: seconds until `mono run` stops code that only computes; `0` for never
 
 `MONOLITH_HOME`: another folder than `~/.monolith`.
 

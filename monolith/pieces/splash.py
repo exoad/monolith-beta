@@ -30,7 +30,6 @@ def splash(g=None, x=0, y=0, w=0, h=0) -> None:
     if items:
         if to:
             ui["zones"].clear()  # nobody clicks on what cannot be seen
-        g[y:y + h] = map(list, g[y:y + h])  # the painted rows of the chat stay whole
         n = int(8 * max(0, 1 - 1.7 * k)) * 4  # in eight steps, so that a full chat stays cheap
         if n < 32:
             veil(g[y:y + h], n)

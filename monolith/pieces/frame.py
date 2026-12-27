@@ -101,8 +101,7 @@ def layout(ui, W, H):
 def lights(ui):
     """The page with what moves on it by itself: the light around the box, and the one that passes over a word."""
     g, caret, (x, y, w, h) = ui["page"]
-    g, now = list(g), time.monotonic()
-    g[y:y + h] = map(list, g[y:y + h])
+    g, now = [row[:] for row in g], time.monotonic()  # whoever draws on it does not draw on the page that is kept
     light(ui, g, x, y, w, h, m.s["agent"]["busy"] or bool(m.s.get("user") and m.piece("user")._working()))
     for i in ui["shimmers"]:
         g[i] = [cell if cell[1][:8] != "shimmer:" else (cell[0], glint(cell[1], now), cell[2]) for cell in g[i]]
@@ -158,7 +157,8 @@ def paint(ui, g, rows, x, y, w, h):
         lit = hover is not None and row.get("act") == hover
         plain = not (lit or i == chosen or first[0] <= i <= last[0])
         if plain and old == face and id(row) in before:
-            _, g[yy] = ui["painted"][1][id(row)] = before[id(row)]
+            ui["painted"][1][id(row)] = before[id(row)]
+            g[yy] = before[id(row)][1][:]
             continue
         if any(span[1].startswith("shimmer") for span in row["spans"]):  # its light moves: never kept
             ui["shimmers"].append(yy)
@@ -177,7 +177,7 @@ def paint(ui, g, rows, x, y, w, h):
             for c in range(x + a, min(at, x + last[1] if i == last[0] else at)):
                 g[yy][c] = g[yy][c][0], g[yy][c][1].replace("hint", "soft").replace("border", "soft"), "band"
         if plain:
-            ui["painted"][1][id(row)] = row, g[yy]
+            ui["painted"][1][id(row)] = row, g[yy][:]
 
 
 def edge(text):
@@ -263,7 +263,6 @@ def box(ui, g, agent, x, y, w, lines):
         helps = m.menu("rows", w - 4, y - 1 - len(rows) - bool(rows))
         rows += [None] * bool(rows and helps) + helps
     top = y - len(rows) - 1 if rows else y
-    g[top:y] = map(list, g[top:y])  # the painted rows of the chat below it stay whole
     m.draw("fill", g, x, top, w, foot - top + 1, "base")
     put(x, top, "╭" + "─" * (w - 2) + "╮", "border")
     for i in range(top + 1, foot):

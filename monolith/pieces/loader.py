@@ -204,8 +204,8 @@ class Monolith:
         last = max([int(p.stem.rpartition("-")[2]) for p in folder.glob(kind + "[0-9]*.py")], default=0)
         (folder / f"{kind}{last + 1:04d}.py").write_text(source)
 
-    def _selfcheck(self, name, source):
-        """Runs a whole small session with the candidate in a separate process and home."""
+    def _selfcheck(self, name=None, source=None):
+        """Runs a whole small session, with the candidate if there is one, in a separate process and home."""
         import shutil, subprocess, tempfile
         with tempfile.TemporaryDirectory() as folder:
             pieces = Path(folder) / "pieces"
@@ -213,18 +213,20 @@ class Monolith:
             for path in (self.s["home"] / "pieces").glob("*.py"):
                 if path.stem not in self.s["skipped"]:
                     shutil.copy(path, pieces)
-            (pieces / (name + ".py")).write_text(source)
+            if name:
+                (pieces / (name + ".py")).write_text(source)
+            says = f"{name} was not changed: the self-check" if name else "The self-check"
             env = {**os.environ, "MONOLITH_HOME": folder, "PYTHONDONTWRITEBYTECODE": "1",
                    "PYTHONPATH": str(self.s["shipped"].parent.parent)}
             try:
                 done = subprocess.run([sys.executable, "-m", "monolith", "--selfcheck"], cwd=folder, env=env,
                                       stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)
             except subprocess.TimeoutExpired:
-                raise Refused(f"{name} was not changed: the self-check did not end in 60 seconds") from None
+                raise Refused(f"{says} did not end in 60 seconds") from None
             if done.returncode:
                 said = (done.stdout + done.stderr).strip()
                 why = said.splitlines()[-1][:300] if said else "no reason given"
-                raise Refused(f"{name} was not changed, the self-check failed: {why}\n{said[-1500:]}")
+                raise Refused(f"{says} failed: {why}\n{said[-1500:]}")
 
     def define(self, name, source):
         """Make or replace a piece. It is tested first, then live at once."""

@@ -34,6 +34,7 @@ class Fake:
         self.transcript = lambda width: list(self.rows)
         self.term = lambda do, arg=None: (80, 24) if do == "size" else b""
         self.send, self.answer, self.clipboard = self.sent.append, self.answers.append, self.copied.append
+        self.checking = lambda: True  # selfdraw draws here
         self.stop = lambda agent=None, wait=0: agent is self.s["user"] or self.sent.append("STOPPED")
         self.stop_programs = lambda: self.sent.append("ENDED") or ["node"]
         self.programs = lambda: [] if "ENDED" in self.sent else ["node"]
@@ -755,10 +756,7 @@ class Commands(unittest.TestCase):
                 m.screen(*size)
 
     def test_selfdraw(self):
-        m = Fake()
-        ui = m.ui
-        self.assertTrue(m.selfdraw())
-        self.assertIs(m.ui, ui)
+        self.assertTrue(Fake().selfdraw())
 
 
 class Question(unittest.TestCase):
