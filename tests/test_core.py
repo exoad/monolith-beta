@@ -76,6 +76,13 @@ class Core(unittest.TestCase):
         env = {**os.environ, "MONOLITH_HOME": str(self.home), "PYTHONPATH": str(ROOT)}
         return subprocess.run([sys.executable, "-m", "monolith", *words], env=env, capture_output=True, text=True)
 
+    def test_the_selfcheck_leaves_a_living_program_alone(self):
+        import urllib.request
+        m = boot(tempfile.mkdtemp())
+        before = m.s["home"], m.s.get("agent"), urllib.request.OpenerDirector.open
+        self.assertEqual(m.selfcheck(), 0)
+        self.assertEqual((m.s["home"], m.s.get("agent"), urllib.request.OpenerDirector.open), before)
+
     def test_walk_every_piece(self):
         m = self.m
         self.assertEqual({r["name"] for r in m.pieces()}, set(m.s["base"]))
