@@ -270,7 +270,7 @@ class Setup(unittest.TestCase):
         self.assertEqual(self.files(), {})
 
     def test_ctrl_c_everywhere(self):
-        for typed, wait in (("", "Esc leaves"), ("\r", "console"), ("\rabc", "•••")):
+        for typed, wait in (("", "Esc leaves"), ("\r", "your invite"), ("\rabc", "•••")):
             run = self.first().type(typed).until(wait).type("\x03")
             self.assertTrue(run.ended(130).endswith("Nothing was changed."))
         run = self.first()
