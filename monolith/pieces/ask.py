@@ -33,15 +33,6 @@ def wait(question, known=lambda: None):
         m.touch()
 
 
-def first():
-    """The one choice of the first start, while the settings do not say it yet."""
-    ways = m.piece("guard").UNTIL
-    said = wait({"text": "Before something risky the agent asks you. How long does your yes count? /yes changes it later.",
-                 "kind": "", "choices": list(ways.values()), "only": True})
-    if said in ways.values() and "yes" not in m.config():
-        m.config({"yes": next(key for key, text in ways.items() if text == said)})
-
-
 def ask(question, choices=None, default=None):
     """Ask the user something, with up to four short choices or as an open question; returns the choice or the words
     typed instead, or default when nobody answers."""

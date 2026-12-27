@@ -5,8 +5,8 @@ NAME = "monolith"
 MOVE, PASS, REST = 0.4, 3.2, 5.8  # seconds: for the name to come or go, for the light to cross it, and between two lights
 
 
-def splash(g=None, x=0, y=0, w=0, h=0):
-    """splash() shows the name over any chat until the next key or click. With a grid it draws: every pass of the screen does that."""
+def splash(g=None, x=0, y=0, w=0, h=0) -> None:
+    """Show only the name. Any key goes back."""  # with a grid it draws: every pass of the screen does that
     ui, agent, now, color = m.s["ui"], m.s["agent"], time.monotonic(), m.piece("draw").colors()
     items, s = len(agent["items"]), ui["splash"]
     if g is None:

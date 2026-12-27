@@ -5,7 +5,8 @@ For an agent. Do these steps, nothing else.
 1. `git clone https://github.com/exoad/monolith-beta ~/monolith`
    - macOS opens a window, "command line developer tools": your human clicks
      Install and waits. Then clone again.
-   - `~/monolith` is there already: `git -C ~/monolith pull`.
+   - `~/monolith` is there already: `git -C ~/monolith pull`, and go on with step 2: an
+     older `mono` command must be written once more, and `setup` does that.
 2. See whether a model runs on this computer: `~/monolith/setup --service local`
    - The last line is JSON. `"ok": true`: go to step 4.
 3. Else ask your human for an API key, but never let them write it in the chat:

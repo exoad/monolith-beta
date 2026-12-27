@@ -3,6 +3,7 @@
 It looks at the real colors of theme and at whole screens as the program draws them."""
 import os
 import sys
+import threading
 import time
 import unittest
 
@@ -24,7 +25,9 @@ def screens():
     """(name, grid) of the program in many states, drawn by its own pieces."""
     def fresh(items, w=90, h=60, **agent):
         m = Pieces(numbered(items))
-        m.s.update(version=0, lock=None, tools=["fetch"], queue=[])
+        m.s.update(version=0, lock=None, tools=["fetch"], queue=[], edits=1, bare={"fetch", "sh"}, source={"fetch": "", "sh": "", "tail": ""}, local=threading.local(), user={"space": {"files": ["a.py"]}, "busy": 0})
+        m._handle = m._function = lambda name: getattr(m, name)
+        m.fetch = lambda url: "Download a page."
         m.s["agent"].update({"id": "a", "cwd": "/tmp", "model": "one", "busy": False, "started": time.monotonic(), "percent": 40, "queue": [], "question": None}, **agent)
         m.loaded["config"] = type("Config", (), {"config": staticmethod(lambda: {"models": {"one": {}, "two": {}}})})
         m.loaded["programs"] = type("Programs", (), {"programs": staticmethod(lambda: ["node"])})
@@ -34,6 +37,7 @@ def screens():
             "def f(a, b=1):\n    # why\n    return 'x' if a else None\n```"}
     noisy = ran(0, "for a in range(3):\n    print(a)", "ERROR: no\nWARNING: old\nsaved /tmp/a.mp3 in 12 s\n{'a': 1}\nhttps://a.example/x\nOK", seconds=2)
     child = [ran(i, f'read("{i}.txt")', "a\nb") for i in range(7)]
+    mine = lambda code, output="", ok=True, **more: {**ran(0, code, output, ok, output.split("\n")[-1]), "own": True, "calls": [], "seconds": 2, **more}
     chat = [{"kind": "user", "text": "please"}, {"kind": "thought", "text": "Let me see.", "done": True, "seconds": 2.0}, noisy, ran(0, 'sh("ls -la | head")', "", False, "exit 1"),
             spawned(0, "count", numbered(child)), text]
     for it in chat:
@@ -50,6 +54,9 @@ def screens():
         if r["act"] and any(x[0] == "└ " for x in r["spans"]):  # a joint on the ground of a chosen row
             m.s["ui"]["marked"] = r["act"]
             yield "a chosen result %d" % n, m.frame("draw", 90, 120)[0]
+    m = fresh([mine("x = [1, 'a']"), mine("for f in files:  # all\n    print(f, len(f))\n", "a.py 4\nb.py 4"), mine("get(1", "Traceback\nNameError: no", False), mine("fetch('u')", running=True, ok=None)], user=1)
+    m.s["user"].update(busy=1, started=time.monotonic() - 3)
+    yield "the user's own Python", m.frame("draw", 90, 30)[0]
     m = fresh(story())
     m.s["ui"]["open"] = {r["act"][1] for r in m.transcript(68) if r["act"]}
     yield "a long story", m.frame("draw", 72, 300)[0]
@@ -75,9 +82,9 @@ def screens():
     for ago in (1, 2, 3.5, 6):  # the light on the name, and at rest
         m.s["ui"]["splash"].update(at=time.monotonic() - 1, since=time.monotonic() - ago)
         yield "the start after %s" % ago, m.frame("draw", 90, 30)[0]
-    for typed in ("/", "/model "):
+    for typed in ("/", "/model ", "/for f in files:  # all\n    x = fetch(f, 'a', wait=1)\n    None", "/fetch("):
         m.composer("set", typed)
-        m.menu("follow")
+        m.menu("typed")
         yield "the list for " + typed, m.frame("draw", 90, 30)[0]
     m = fresh([{"kind": "user", "text": "go"}], busy=True, question={"text": "Install numpy?", "kind": "x"})
     yield "a question", m.frame("draw", 90, 30)[0]
@@ -101,6 +108,11 @@ class Visible(unittest.TestCase):
     def test_nothing_else_is_in_the_theme(self):
         names = {*GREYS, *COLORS, *GROUNDS, *DIFF, "shine", "border", "glow1", "glow2", "glow3", "glow4"}
         self.assertEqual(set(self.depths["24 bit"]), names)
+
+    def test_the_number_of_256_is_worked_out(self):
+        color = Pieces().piece("theme").color
+        for value in ("fe8019", "fe8019 5"):  # as written now, and as older themes have it, with a nonsense number
+            self.assertEqual(color(value), ((254, 128, 25), 208))
 
     def test_three_greys(self):
         for colors in self.each():

@@ -1,5 +1,7 @@
 """Keys, writing, scrolling, commands, questions, and the light, without a terminal."""
 import pathlib
+import os
+import tempfile
 import threading
 import time
 import types
@@ -7,7 +9,7 @@ import unittest
 import unittest.mock
 
 PIECES = pathlib.Path(__file__).resolve().parents[1] / "monolith" / "pieces"
-MINE = "theme term keys draw composer menu status scroll frame selfdraw copy cells wrap splash".split()
+MINE = "theme term keys draw composer menu status scroll frame selfdraw copy cells wrap splash user highlight tail entry guard quit".split()
 
 
 class Fake:
@@ -15,31 +17,42 @@ class Fake:
 
     def __init__(self):
         self.sent, self.answers, self.copied = [], [], []
-        self.s = {"ui": {}, "lock": threading.RLock(), "version": 0, "agent": {
-            "id": "a", "cwd": "/tmp", "model": "one", "busy": False, "started": 0, "percent": 0, "queue": [], "items": [], "question": None}}
-        spaces = {}
+        blank = lambda: {"id": "a", "cwd": "/tmp", "model": "one", "busy": False, "started": 0, "percent": 0, "queue": [], "items": [], "question": None, "space": {}}
+        spaces, self.did = {}, []  # what of the user's Python would run in a thread
+        self.s = {"ui": {}, "lock": threading.RLock(), "version": 0, "edits": 1, "agent": blank(), "home": pathlib.Path("/nowhere"), "local": threading.local(),
+                  "live": spaces, "source": {name: "" for name in MINE}, "tools": [], "bare": {"quit"}, "user": blank()}
+        self._handle, self._function = lambda name: getattr(self, name), lambda name: spaces[name][name]
         self.piece = lambda name: types.SimpleNamespace(**spaces[name])
         for name in MINE:
             space = spaces[name] = {"m": self}
             exec(compile((PIECES / (name + ".py")).read_text(), name, "exec"), space)
             setattr(self, name, space[name])
+        spaces["user"].update(_work=self.work, threading=types.SimpleNamespace(current_thread=int, main_thread=int, Thread=lambda target, args, daemon: types.SimpleNamespace(start=lambda: target(*args))))
+        self.piece("attempt") if "attempt" in spaces else spaces.update(attempt={"blank": lambda agent: {"kind": "try", "calls": []}}, model={"fail": ValueError})
+        self.touch = lambda item=None, agent=None: self.s["agent"]["items"].append({"n": 99, **item}) if item else None
         self.rows = [row("page")]
         self.transcript = lambda width: list(self.rows)
         self.term = lambda do, arg=None: (80, 24) if do == "size" else b""
         self.send, self.answer, self.clipboard = self.sent.append, self.answers.append, self.copied.append
-        self.stop = lambda: self.sent.append("STOPPED")
-        self.stop_programs = lambda: self.sent.append("ENDED")
+        self.stop = lambda agent=None, wait=0: agent is self.s["user"] or self.sent.append("STOPPED")
+        self.stop_programs = lambda: self.sent.append("ENDED") or ["node"]
         self.programs = lambda: [] if "ENDED" in self.sent else ["node"]
         self.save_draft = lambda text: None
         self.opened = []
         self.new_agent = lambda resume=None: self.opened.append(resume)
         self.sessions = lambda: [{"id": "x", "title": "Fix the parser", "when": 0, "cwd": "/w/shop"},
                                  {"id": "y", "title": "Write the docs", "when": 0, "cwd": "/w/site"}]
-        self.config = lambda: {"models": {"one": {}, "two": {}}}
-        self.pieces = lambda: [{"name": "sh", "doc": "Runs a command", "changed": False, "made_by_agent": False}]
+        self.config = lambda new=None: {"models": {"one": {}, "two": {}}}
+        self.pieces = lambda: [{"name": "sh", "doc": "Runs a command", "changed": False, "made_by_agent": False, "when": 0, "version": 1}]
         self.show = lambda name: "def sh():\n    pass"
         self.set_model = lambda name: self.s["agent"].update(model=name)
         self.screen()
+
+    def work(self, me, chat, code):
+        self.did.append(code)
+        me["busy"] = 0
+        if code.partition("(")[0] in self.piece("user")._own():
+            self.touch({"kind": "try", "own": True, "code": code, "call": code, "calls": [], "ok": True, "running": False, "output": eval(code, me["space"])})
 
     def type(self, data):
         for event in self.keys(data, True)[0]:
@@ -54,7 +67,7 @@ class Fake:
 
     ui = property(lambda self: self.s["ui"])
     text = property(lambda self: self.s["ui"]["edit"]["text"])
-    kind = property(lambda self: (self.s["ui"]["list"] or {}).get("kind"))
+    kind = property(lambda self: (self.s["ui"]["list"] or {}).get("for"))
     said = property(lambda self: (self.s["ui"]["say"] or [""])[0])
 
 
@@ -529,7 +542,7 @@ class Commands(unittest.TestCase):
     def test_resume_then_quit(self):
         m = Fake()
         m.type(b"/resume\r")
-        self.assertEqual((m.text, m.kind), ("/resume ", "chat"))
+        self.assertEqual((m.text, m.kind), ("/resume ", "resume"))
         m.type(b"/quit\r")
         self.assertEqual((m.s.get("quit"), m.opened, m.text), (True, [], ""))
 
@@ -557,25 +570,48 @@ class Commands(unittest.TestCase):
         m = Fake()
         m.type(b"/nope\r")
         self.assertEqual((m.text, m.sent), ("/nope", []))
-        self.assertIn("There is no command /nope", m.said)
+        self.assertIn("There is no nope.", m.said)
         m.type(b"\x7f")
         self.assertEqual(m.said, "")
         m.type(b"\x15/resume zzz\r")
         self.assertEqual(m.text, "/resume zzz")
-        self.assertIn("No chat matches", m.said)
+        self.assertIn("Nothing matches “zzz”", m.said)
 
-    def test_a_path_is_a_message(self):
+    def test_a_path_that_is_there_is_a_message(self):
         m = Fake()
-        for text in (b"/usr/bin is a folder", b"/etc/hosts", b"/nope is not a command"):
-            m.type(text + b"\r")
-            self.assertEqual(m.sent[-1], text.decode())
+        with tempfile.TemporaryDirectory() as folder:
+            pathlib.Path(folder, "my song.mp3").touch()
+            for text in ("/usr/bin is a folder", "/etc/hosts", "/etc, what is it?", f"{folder}/my\\ song.mp3 what is this", f"'{folder}/my song.mp3'"):
+                m.type(text.encode())
+                self.assertFalse({c[1] for line in m.grid for c in line} & {"tool", "number", "string"}, text)  # it looks like a message
+                m.type(b"\r")
+                self.assertEqual((m.sent[-1], m.did), (text, []))
+        m.type(b"/x/2\r")
+        self.assertEqual(m.did, ["x/2"])
+        m.s["user"]["space"]["tmp"] = 4
+        m.type(b"/tmp\r")
+        self.assertEqual(m.did, ["x/2", "tmp"])
+        m.type(b"/\r")  # the row that is marked is completed, and nothing runs
+        self.assertEqual((m.text, len(m.did), m.opened), ("/new", 2, []))
 
-    def test_a_message_may_begin_with_a_command_word(self):
+    def test_the_disk_is_asked_once_for_a_word(self):
+        m, asked, there = Fake(), [], os.path.exists
+        with unittest.mock.patch("os.path.exists", lambda path: asked.append(path) or there(path)):
+            m.type(b"/nowhere and")
+            asked.clear()
+            m.type(b" more words")
+            m.screen(passes=5)
+        self.assertEqual(asked, [])
+
+    def test_what_is_no_python_stays_with_a_word_about_it(self):
         m = Fake()
-        for text in (b"/new ideas for the parser: make it streaming", b"/help me understand this folder", b"/quit smoking: write me a plan"):
-            m.type(text + b"\r")
-            self.assertEqual(m.sent[-1], text.decode())
-        self.assertEqual((m.opened, m.kind, m.s.get("quit")), ([], None, None))
+        for text, said in (("/new ideas for the parser", "/new takes nothing after it."), ("/qiut", "Did you mean /quit?"), ("/qiut()", "Did you mean /quit?"), ("/nope was not there", "There is no nope."),
+                           ("/x = = 5", "Not Python yet: invalid syntax."), ("/copy", "There is no answer to copy yet."), ("/x = 1\ny = = 2", "in line 2.")):
+            m.type(text.replace("\n", "\x1b[13;2u").encode() + b"\r")
+            self.assertEqual((m.text, m.sent, m.did), (text, [], []))
+            self.assertIn(said, m.said)
+            m.type(b"\x03")
+        self.assertEqual((m.opened, m.s.get("quit")), ([], None))
         m.type(b"/model that is faster please\r")
         self.assertEqual((m.text, m.s["agent"]["model"]), ("/model that is faster please", "one"))
 
@@ -584,23 +620,20 @@ class Commands(unittest.TestCase):
             m = Fake()
             agent = m.s["agent"]
             agent.update(busy=True, queue=["and then this"])
-            m.stop = lambda: (m.sent.append("STOPPED"), agent.update(busy=False))
+            m.stop = lambda who=agent, wait=0: who is agent and (m.sent.append("STOPPED"), agent.update(busy=False))
             m.type(command)
             self.assertEqual((m.sent, m.opened, m.text), (["STOPPED"], [opened], "and then this"))
             self.assertIn("was stopped", m.said)
 
-    def test_esc_and_the_text_before_ctrl_k(self):
+    def test_esc_closes_the_list(self):
         m = Fake()
         m.type(b"/resu\x1b")
         self.assertEqual((m.text, m.kind), ("/resu", None))
         m.type(b"m")
-        self.assertEqual(m.kind, "command")
-        m.type(b"\x15half a thought\x0b")
-        self.assertEqual((m.text, m.kind), ("/", "command"))
-        m.type(b"\x1b")
-        self.assertEqual((m.text, m.kind), ("half a thought", None))
-        m.type(b"\x0bmodel two\r")
-        self.assertEqual((m.text, m.s["agent"]["model"]), ("half a thought", "two"))
+        self.assertEqual(m.kind, "/")
+        m.type(b"\x03/mo\x1b")
+        m.type(b"\r")  # enter still means what the list would have offered
+        self.assertEqual(m.text, "/model ")
 
     def test_a_closed_command_does_not_swallow_the_next_message(self):
         for typed in (b"/tools ", b"/resume shop", b"/undo"):
@@ -642,17 +675,56 @@ class Commands(unittest.TestCase):
             m.draw("put", g, 0, 0, "running", "shimmer warn")
             self.assertEqual({c[1] for c in g[0][:7]}, {"shimmer warn"})
 
-    def test_source_and_back(self):
+    def test_a_name_alone_calls_it(self):
         m = Fake()
         m.type(b"/tools\r\r")
-        self.assertEqual((m.kind, m.text), ("source", ""))
-        m.type(b"\x1b[Bq")
-        self.assertEqual((m.kind, m.text), ("part", "/tools "))
+        self.assertEqual((m.kind, m.text, m.s["agent"]["items"][-1]["output"]), (None, "", "def sh():\n    pass"))
+        m.s["user"]["space"].update(x=5, f=lambda: 1, g=lambda a, b=2: a)
+        for text, did in ((b"/x", "x"), (b"/f", "f()"), (b"/x * 2", "x * 2"), (b"/y = f()", "y = f()"), (b"/ x", "x")):
+            m.type(text + b"\r")
+            self.assertEqual((m.did[-1], m.text), (did, ""))
+        shown = m.type(b"/g\r")
+        self.assertEqual((m.text, len(m.did)), ("/g(", 6))
+        self.assertIn(" g(a, b=2) ", "\n".join(shown))
+
+    def test_a_block(self):
+        m = Fake()
+        m.type(b"/for x in range(3):\r")
+        self.assertEqual(m.text, "/for x in range(3):\n    ")
+        m.type(b"if x:\rprint(x)\r\x7f\x7felse:\rpass\r")
+        self.assertEqual((m.text, m.did), ("/for x in range(3):\n    if x:\n        print(x)\nelse:\n    pass\n", []))
+        m.type(b"\r")
+        self.assertEqual((m.text, m.did), ("", ["for x in range(3):\n    if x:\n        print(x)\nelse:\n    pass"]))
+        m.type(b"\x1b[A")
+        self.assertEqual(m.text.count("\n"), 5)
+        m.type(b"\r")  # as it was: it runs at once
+        self.assertEqual(len(m.did), 2)
+        for text in (b"/x = [1,", b"/s = \'\'\'a", b"/x = 1 + \\"):
+            m.type(text + b"\r")
+            self.assertEqual((m.text[-1], len(m.did)), ("\n", 2))
+            m.type(b"\x03")
+        m.type(b"/x = 1\x1b[13;2ux\r")
+        self.assertEqual(m.did[-1], "x = 1\nx")
+
+    def test_pasted_python_stays_in_sight_and_does_not_run(self):
+        m, code = Fake(), "def f(a):\n" + "    a += 1\n" * 12 + "    return a"
+        m.type(b"/\x1b[200~" + code.encode() + b"\x1b[201~")
+        self.assertEqual((m.text, m.did), ("/" + code, []))
+        self.assertIn("keyword", {c[1] for c in m.grid[-2]})
+        m.type(b"\r\r")
+        self.assertEqual(m.did, [code])
+
+    def test_the_colors_say_which_it_is(self):
+        m = Fake()
+        tones = lambda text: (m.type(b"\x03" + text), {c[1] for c in m.grid[-2] if c[0].strip(" │")})[1]
+        self.assertEqual(tones(b"hello 5"), {"text"})
+        self.assertEqual(tones(b"/quit"), {"tool"})
+        self.assertEqual(tones(b"/x = 5"), {"tool", "text", "soft", "number"})
 
     def test_nothing_is_cut_off(self):
         m = Fake()
         about = "Serves a folder over the network so that a browser can read its files, and opens the page when it is ready"
-        m.pieces = lambda: [{"name": "tool_with_a_long_name_%d" % i, "doc": about, "changed": False, "made_by_agent": True} for i in range(9)]
+        m.pieces = lambda: [{"name": "tool_with_a_long_name_%d" % i, "doc": about, "changed": False, "made_by_agent": True, "when": 0, "version": 1} for i in range(9)]
         for w in (60, 100):
             for text in (b"/", b"/tools ", b"/resume "):
                 m.type(b"\x15" + text)
@@ -725,27 +797,17 @@ class Question(unittest.TestCase):
         m.ui["ask"]["since"] -= 5
         m.type(b"\r\t\x1b[B")
         self.assertEqual(m.answers, [])
-        m.type(b"/tmp/a b.txt\r")
-        self.assertEqual((m.answers, m.text, m.sent), (["/tmp/a b.txt"], "", []))
-
-    def test_a_choice_that_takes_no_other_words(self):
-        m = Fake()
-        ask = {"text": "How long?", "kind": "", "choices": ["short", "long"], "only": True}
-        m.s["agent"].update(question=ask)
-        self.assertNotIn("own words", "\n".join(m.screen()))
-        m.type(b"fix my program\r")
-        self.assertEqual((m.answers, m.sent), ([], ["fix my program"]))
-        m.type(b"2\r")
-        self.assertEqual((m.answers, m.text), (["long"], ""))
+        m.type(b"/tmp a b.txt\r")  # a path that is there
+        self.assertEqual((m.answers, m.text, m.sent), (["/tmp a b.txt"], "", []))
 
     def test_how_long_a_yes_counts(self):
         m, kept = Fake(), {"models": {"one": {}}}
         m.config = lambda new=None: kept.update(new or {}) or kept
         guard = types.SimpleNamespace(UNTIL={"message": "until your next message", "once": "for one step only"}, until=lambda: "message")
         piece, m.piece = m.piece, lambda name: guard if name == "guard" else piece(name)
-        self.assertIn("in use", "\n".join(m.type(b"/yes ")))
+        self.assertIn(", in use", "\n".join(m.type(b"/yes ")))
         m.type(b"once\r")
-        self.assertEqual((kept["yes"], m.said), ("once", "Your yes now counts for one step only."))
+        self.assertEqual((kept["yes"], m.s["agent"]["items"][-1]["output"]), ("once", "Your yes now counts for one step only."))
 
     def test_click_on_a_choice(self):
         m = Fake()
@@ -852,8 +914,8 @@ class Box(unittest.TestCase):
 
     def test_the_list_belongs_to_the_box(self):
         m = Fake()
-        edge = "".join(line.strip()[0] for line in m.type(b"/")[-16:])
-        self.assertEqual(edge, "╭││││││││││││├│╰")
+        edge = "".join(line.strip()[0] for line in m.type(b"/")[-13:])
+        self.assertEqual(edge, "╭│││││││││├│╰")
 
     def test_running_programs(self):
         m = Fake()

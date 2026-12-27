@@ -7,13 +7,16 @@ import termios
 import time
 import tty
 
+MODES = ("1049", "1000", "1002", "1003", "1006", "1004", "2004")  # own screen, mouse, focus, bracketed paste
+OFF = ("\x1b[?2026l\x1b[<u\x1b[>4;0m\x1b[0 q\x1b]112\x1b\\\x1b[0m\x1b[?7h" + "".join("\x1b[?%sl" % mode for mode in reversed(MODES)) + "\x1b[?25h").encode()
+CUT = b"\x18\x1b\\"  # ends a sequence that was sent in part
+
 
 def term(do, arg=None):
     """term("open"), "close" (safe at any time), "size" -> (columns, rows), "wait" (seconds) for something to do, "read" -> bytes,
     "write", "late" -> True while the terminal has not taken all that was written."""
     ui = m.s["ui"]
-    fin, fout = m.s.get("tty_in"), m.s.get("tty_out")
-    fin, fout = 0 if fin is None else fin, 1 if fout is None else fout
+    fin, fout = m.s["tty_in"], m.s["tty_out"]
     if do in ("write", "late"):
         return push(ui, fout, (arg or "").encode("utf-8", "replace"))
     elif do == "read":
@@ -29,21 +32,23 @@ def term(do, arg=None):
     elif do == "open":
         ui["cooked"] = ui.get("cooked") or termios.tcgetattr(fin)
         m.s["news"] = os.pipe()
+        if m.s.get("note") is not None:
+            m.s["parent"] = life(os.getppid())
         [os.set_blocking(end, False) for end in m.s["news"]]
         tty.setraw(fin, termios.TCSADRAIN)  # keeps what was typed before the first picture
         try:  # an opening of its own, that never waits; the shell's own stays as it is
             ui["line"] = os.open(os.ttyname(fout), os.O_WRONLY | os.O_NONBLOCK | os.O_NOCTTY)
         except OSError:
             ui["line"] = None
-        on = "".join("\x1b[?%sh" % mode for mode in m.piece("parent").MODES)
+        on = "".join("\x1b[?%sh" % mode for mode in MODES)
         if m.piece("draw").colors() == 8:  # does it keep a 24 bit color? keys reads the answer, whenever it comes
             on += "\x1b[48;2;1;2;3m\x1bP$qm\x1b\\\x1b[0m"
         push(ui, fout, (on + "\x1b[?25l\x1b[?7l\x1b[>1u\x1b[>4;2m\x1b[6 q\x1b[2J").encode())
         ui["sent"] = []
     elif do == "close" and ui.get("cooked"):
         cooked, ui["cooked"] = ui["cooked"], None
-        ui["late"] = m.piece("parent").CUT if ui.get("late") else b""  # nobody waits for an old picture
-        if not push(ui, fout, m.piece("parent").OFF, 30):  # else the parent does it
+        ui["late"] = CUT if ui.get("late") else b""  # nobody waits for an old picture
+        if not push(ui, fout, OFF, 30):  # else mono.sh does it
             restore(fin, fout, cooked)
         ui["late"], line, ui["line"] = b"", ui.get("line"), None
         if line is not None:
@@ -63,10 +68,18 @@ def restore(fin, fout, cooked):
 
 
 def note(text):
-    """Leave word with the parent which chat is saved, once for each."""
-    if m.s.get("note") is not None and m.s.get("noted") != text:
-        m.s["noted"] = text
-        os.write(m.s["note"], text.encode("utf-8", "replace") + b"\n")
+    """Leave word with mono.sh which chat is saved."""
+    if m.s.get("note") is not None:
+        os.pwrite(m.s["note"], "".join(c for c in text if c.isprintable()).encode("utf-8", "replace").ljust(255), 0)
+
+
+def life(pid):
+    """Something to wait for that is ready when this program has ended."""
+    if hasattr(os, "pidfd_open"):
+        return os.pidfd_open(pid)
+    queue = select.kqueue()
+    queue.control([select.kevent(pid, select.KQ_FILTER_PROC, select.KQ_EV_ADD, select.KQ_NOTE_EXIT)], 0)
+    return queue
 
 
 def wait(fd, seconds):

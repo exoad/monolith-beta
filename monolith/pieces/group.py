@@ -5,7 +5,7 @@ import collections
 def name(one):
     """The function whose runs share one name; None for a tool of the agent, for an agent, and for making a tool."""
     found, bracket, _ = one["text"].partition("(")
-    alone = one["agent"] or one["kids"] or one["of"].get("event") != "ran" or found in (m.s.get("tools") or ())
+    alone = one["of"].get("own") or one["agent"] or one["kids"] or one["of"].get("event") != "ran" or found in (m.s.get("tools") or ())
     return found if bracket and not alone else None
 
 

@@ -99,7 +99,7 @@ class Drawn(unittest.TestCase):
 
     def test_a_question_does_not_move_it(self):
         row = [NAME in line for line in self.rest().split("\n")].index(True)
-        self.m.s["agent"]["question"] = {"text": "How long?", "kind": "", "choices": ["a", "b", "c"], "only": True}
+        self.m.s["agent"]["question"] = {"text": "How long?", "kind": "", "choices": ["a", "b", "c"]}
         shown = self.rest()
         self.assertEqual([NAME in line for line in shown.split("\n")].index(True), row)
         self.assertNotIn("Ask anything", shown)
@@ -124,7 +124,7 @@ class Drawn(unittest.TestCase):
             self.assertIsNone(self.m.ui["splash"])
 
     def test_the_hint(self):
-        self.assertIn("Ask anything, or / for commands", self.after(0, 40, 10))
+        self.assertIn("Ask anything, or / for Python", self.after(0, 40, 10))
         self.assertNotIn("Ask anything,", self.after(0, 30, 10))
 
     def test_switched_off(self):

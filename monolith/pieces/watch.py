@@ -101,6 +101,7 @@ def follow(local):
             kwargs.setdefault("start_new_session", True)
         begin(process, *args, **kwargs)
         if own and kwargs["start_new_session"]:  # stopping finds what it started by its group
+            local.agent.setdefault("groups", set()).add(process.pid)
             m.s.setdefault("groups", {})[process.pid] = str((*args, kwargs.get("args"))[0])
 
     shell = os.system
@@ -119,7 +120,7 @@ def mine():
     local = m.s["local"]
     item = getattr(local, "item", None)
     if item is not None and not item.get("running", True) and not item.get("halted"):
-        now = next((x for x in reversed(local.agent["items"]) if x.get("running") is True and not x.get("writing")), item)
+        now = next((x for x in reversed(local.agent["items"]) if x.get("running") is True and not x.get("writing") and x.get("own") == item.get("own")), item)
         if now is not item:
             item = local.item = now
             local.call = None

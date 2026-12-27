@@ -58,7 +58,7 @@ def limit(agent):
         known[key] = 128000
         try:
             request = urllib.request.Request(entry["base_url"].rstrip("/") + "/models", headers=headers)
-            with urllib.request.urlopen(request, timeout=5) as response:
+            with urllib.request.build_opener(Line(entry)).open(request, timeout=5) as response:
                 rows = json.load(response)["data"]
             for row in rows:
                 if row.get("id") == entry["model"]:
@@ -122,9 +122,10 @@ def cap(agent):
 
 
 @functools.cache
-def trust():
-    """The certificates of the system, read once: that takes time and some megabytes, which urllib would spend on every request."""
-    context = ssl.create_default_context()
+def trust(secure):
+    """The certificates of the system, read once and only for https: that takes time and some megabytes, which urllib would
+    spend on every request."""
+    context = ssl.create_default_context() if secure else ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
     context.set_alpn_protocols(["http/1.1"])
     return context
 
@@ -133,8 +134,8 @@ class Line(urllib.request.HTTPSHandler, urllib.request.HTTPHandler):
     """Keeps the socket, so that stopping can hang up: a small server goes on reading the prompt until then."""
     sock = None
 
-    def __init__(self):
-        super().__init__(context=trust())
+    def __init__(self, entry):
+        super().__init__(context=trust(entry["base_url"].startswith("https:")))
 
     def do_open(self, kind, request, **more):
         def made(*args, **kwargs):
@@ -204,7 +205,7 @@ def model(agent, messages, tools=None, show=True):
         body["tools"] = tools
     request = urllib.request.Request(entry["base_url"].rstrip("/") + "/chat/completions",
                                      json.dumps(body).encode(), headers)
-    out, stopped, line = queue.Queue(), threading.Event(), Line()
+    out, stopped, line = queue.Queue(), threading.Event(), Line(entry)
     threading.Thread(target=read_stream, args=(request, entry, out, stopped, line), daemon=True).start()
     text, calls, at, usage, finish, shown = "", [], {}, None, None, Shown(agent, show)
     try:

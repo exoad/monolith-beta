@@ -8,6 +8,7 @@ import time
 # state, and the room that is kept for the time behind the call
 JOINT, SIDE, ROOM = "└ ", "│ ", 8
 LINES = {"error": "error", "warn": "warn"}  # failed, running or waiting; everything else is "border"
+MOST = 40  # rows of what the user's own Python gave
 KEEP, MANY = 3, 5  # an agent with more than MANY calls shows its last KEEP
 
 
@@ -21,7 +22,7 @@ def entries(it, path=()):
             for k, (c, a) in enumerate(spawned)]
     memo, what = m.s["ui"].setdefault("texts", {}), (*path, it["n"], len(it.get("code") or ""), len(it.get("note") or ""), len(it.get("call") or ""), len(it.get("calls") or ()), it.get("ok"), it.get("running"))
     text = memo[what] = memo.get(what) or written(it)  # reading code is slow, and this runs with every frame
-    if len(kids) == 1 and text.startswith("spawn("):
+    if len(kids) == 1 and text.startswith(("spawn(", "agent(")) and not it.get("own"):
         return kids
     return [{"id": (*path, it["n"], -1), "text": text, "of": it, "agent": None, "kids": kids}]
 
@@ -165,7 +166,7 @@ def plain(one):
 def source(one, shown, width):
     """The code that ran, or all of a call of which only `shown` cells had room. The code of a tool stands where it was made."""
     it, d = one["of"], m.piece("detail")
-    if making(it) and it.get("ok"):
+    if making(it) and it.get("ok") or it.get("own"):  # the user's own stands there whole
         return []
     if one.get("same"):  # each with its own note
         return [r for x in one["same"] for r in [*d.code("# " + " ".join(str(x["of"].get("note") or "again").split()), width), *source(x, shown, width)]]
@@ -207,6 +208,13 @@ def inner(one, width, before):
         high[what] = max(len(rows), high.get(what, 0))
         rows += [line(before, [])] * (high[what] - len(rows))
     return rows
+
+
+def typed(it, spent, width):
+    """What the user typed after the "/", on the ground of the user's messages."""
+    rows = [s for n, spans in enumerate(m.piece("highlight").lines(it["code"].expandtabs(4).split("\n")))
+            for s in m.piece("wrap").spans([["" if n else "/", "tool"], *spans], width - 4 - ROOM * bool(spent))]
+    return [line([["  ", "soft"]], [*s, *([["  ", "side"], *spent] if spent and not n else [])], None, "band") for n, s in enumerate(rows)]
 
 
 def ease(rows, one, tone):
@@ -290,11 +298,18 @@ def entry(one, width, before=(), place=None):
         rows = [line([*before, [SIDE if place == "mid" else JOINT, state]], [*what, *([["  ", "soft"], *said] if words else []), ["  " if spent else "", "side"], *spent], act)]
         pad = [*before, [SIDE if place == "mid" else "  ", "border"]]
         return rows + window + (block([code, whole], out, pad) if out in is_open else [])
-    rows = [line(before, [*spans(one["text"], left), ["  " if spent else "", "side"], *spent], ("enter", one["id"]) if one["agent"] else act)]
+    rows = typed(it, spent, width) if it.get("own") else [line(before, [*spans(one["text"], left), ["  " if spent else "", "side"], *spent], ("enter", one["id"]) if one["agent"] else act)]
     if one["agent"] or one["kids"]:  # its calls stand between the code and what came back
         rows += block([code], out, pad) if out in is_open and not one["agent"] else []
         rows += inner(one, width, [*before, [SIDE, state]])
         code = []
+    if it.get("own") and not window and (it.get("ok") or it.get("running")):
+        below = it.get("below", m.s["agent"]["items"][-1] is not it)
+        if below and it.get("running") or not (it.get("output") or any(c.get("diff") for c in it["calls"]) or it.get("running") and time.monotonic() - it["started"] > 0.3):
+            return rows  # what gives nothing shows nothing; and no row comes and goes above other rows
+        whole = [w if isinstance(w, list) else w["spans"] for w in result(one, room - 2)]
+        if it.get("ok") and len(whole) <= MOST and not below:  # as in a REPL: all that came out, if it is not too much
+            return rows + [line([*before, [JOINT if w is whole[-1] else SIDE, state]], w) for w in whole]
     words = middle(m.short(words), max(4, room - 2))
     end = [line([*before, [JOINT, state]], m.piece("mention").tint(words, tone) if words else [["None", "soft"]], act)]
     rows += window + (ease(end, one, tone) if one.get("live") else end)

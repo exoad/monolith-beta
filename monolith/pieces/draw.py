@@ -13,7 +13,7 @@ LOOKS = {"bold": "1", "italic": "3", "underline": "4"}
 
 def draw(do, *args):
     """draw("grid", w, h), "put" (grid, x, y, text, style, surface, end) -> next x, "fill", "split" (text), "width", "send"."""
-    return {"grid": grid, "put": put, "fill": fill, "split": split, "width": width, "send": send}[do](*args)
+    return globals()[do](*args)
 
 
 PASS, REST, WIDE = 1.6, 0.5, 4.5  # seconds for the light to pass over a word, the pause after it, letters it reaches to each side
@@ -103,8 +103,7 @@ def put(g, x, y, text, style="text", surface=None, end=None):
 
 def fill(g, x, y, w, h, surface):
     for row in g[max(0, y):max(0, y + h)]:
-        for i in range(max(0, x), min(len(row), x + w)):
-            row[i] = " ", "text", surface
+        row[max(0, x):x + w] = [(" ", "text", surface)] * (min(len(row), x + w) - max(0, x))
 
 
 def colors():

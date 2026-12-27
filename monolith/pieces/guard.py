@@ -1,5 +1,5 @@
 """Decides what the user is asked about before it happens."""
-import glob, os, re, shlex
+import glob, os, re, shlex, sys
 
 KINDS = [
     ("install software", r"\b(pip3?|uv|pipx|conda|gem|cargo|brew|port|apt(-get)?|dnf|yum|npm|pnpm|yarn)\s+(-\S+\s+)*"
@@ -7,7 +7,7 @@ KINDS = [
      r"|\bself-update\b|\b(yt-dlp|youtube-dl|gallery-dl)\s+(-U|--update)\s*$"),
     ("read browser cookies, passwords or keys", r"cookies-from-browser|/Cookies(?![.\w])|cookies\.sqlite|Login Data"
      r"|logins\.json|\bsecurity\s+(find|dump|export)|Keychains?/|(?<!\w)\.ssh(?!/(known_hosts|config|[\w.@-]*\.pub\b)|[\w.-])|\bid_(rsa|ed25519)(?!\w*\.pub\b)"
-     r"|\.aws/credentials|\.netrc"),
+     r"|\.aws/credentials|\.netrc|\.config/gh/hosts|\bgh\s+auth\s+token"),
     ("use administrator rights", r"(^|[;&|\s])(sudo|su|doas)\s"),
     ("change what others use, or what nobody can bring back",
      r"\bgit\b[^;&|\n]*\spush\b[^;&|\n]*\s(-\w*[fd]\w*\b|--(force|mirror|delete|prune)|[+:]\w)"
@@ -681,8 +681,23 @@ def until():
     return chosen if chosen in UNTIL else "message"
 
 
+def own():
+    """True when the user has typed what happens now: nothing of the agent's, no tool and no changed part, takes part in it."""
+    local, frame = m.s["local"], sys._getframe(1)
+    if getattr(local, "agent", 0) is not m.s.get("user") or any(c.get("running") and m.is_made(c["name"]) for c in local.item["calls"]):
+        return False
+    while frame:
+        name, file = str(frame.f_globals.get("__name__")), frame.f_code.co_filename
+        if name[:6] == "piece." and m._changed(name[6:]) or file[:7] == "<python" and local.agent["id"] not in file:
+            return False
+        frame = frame.f_back
+    return True
+
+
 def need(kind, text, folder=None):
     """Go on only with a yes. It counts for this kind, and for files in this folder, as long as the user chose."""
+    if own():
+        return
     if sum(len(line) // 60 + 1 for line in text.splitlines()) > 10:  # nobody may allow what they cannot see whole
         error = NotAllowed("Not run: this needs the user's permission, and it is too long to show it whole in the "
                            "question. Do the part that needs permission in a short command of its own.")

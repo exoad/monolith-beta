@@ -515,10 +515,10 @@ def ours(path):
 
 
 def command():
-    """Make `mono`: a file of two lines that starts this folder with this Python."""
-    python, main = getattr(sys, "_base_executable", None) or sys.executable, str(ROOT / "monolith")
+    """Make `mono`: a file of two lines that starts mono.sh of this folder with this Python."""
+    python, start_file = getattr(sys, "_base_executable", None) or sys.executable, str(ROOT / "monolith/mono.sh")
     start = f"SSL_CERT_FILE={shlex.quote(os.environ['SSL_CERT_FILE'])} " if certificates else ""
-    write(COMMAND, f"#!/bin/sh\n[ -x {shlex.quote(python)} ] && {start}exec {shlex.quote(python)} {shlex.quote(main)} \"$@\"; "
+    write(COMMAND, f"#!/bin/sh\n[ -x {shlex.quote(python)} ] && {start}exec /bin/sh {shlex.quote(start_file)} {shlex.quote(python)} \"$@\"; "
           f"echo {shlex.quote('Python has moved. Run this again: ' + shlex.quote(str(ROOT / 'setup')))} >&2; exit 3  {MARK}\n", 0o755)
 
 

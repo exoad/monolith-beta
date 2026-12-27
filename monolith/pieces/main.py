@@ -1,5 +1,5 @@
 """The command line."""
-import os, re, signal, sys, threading, time
+import os, re, signal, sys, time
 
 HELP = """mono                      open the screen
 mono run "PROMPT"         do one task and print the reply
@@ -59,9 +59,8 @@ def signals():
         if now - m.s.setdefault("closing", now) > 5:
             m.term("close")
             os._exit(128 + number)
-    if threading.current_thread() is threading.main_thread():
-        for name in ("SIGINT", "SIGTERM", "SIGHUP"):
-            signal.signal(getattr(signal, name), end)
+    for number in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+        signal.signal(number, end)
 
 
 def shut():
@@ -71,13 +70,10 @@ def shut():
     agent = m.s["agent"]
     if not agent:
         return
-    if agent["busy"]:
-        with m.s["lock"]:
-            agent["queue"].clear()
-        m.stop()
-        until = time.monotonic() + 3  # longer than attempt needs to give up
-        while agent["busy"] and time.monotonic() < until:
-            time.sleep(0.01)
+    with m.s["lock"]:
+        agent["queue"].clear()
+    for one in (m.s.get("user") or agent, agent):
+        m.stop(one, 3)  # longer than attempt needs to give up
     m.stop_programs()
 
 
@@ -100,6 +96,7 @@ def main():
         return 0
     try:
         signals()
+        m.menu("hint")  # a stored one that does not fit any more is taken back now, not in the middle of the work
         if len(words) == 2 and words[0] in ("undo", "remove"):
             said = getattr(m, words[0])(words[1])
             print(m.piece("tail").clean(re.sub(r"m\.(\w+)\('(\w+)'\)", r"`mono \1 \2`", said)))  # what to type here
@@ -124,6 +121,5 @@ def main():
         return 1
     finally:
         shut()
-        if threading.current_thread() is threading.main_thread():
-            for name in ("SIGINT", "SIGTERM", "SIGHUP"):
-                signal.signal(getattr(signal, name), signal.SIG_IGN)  # nothing is left to interrupt
+        for number in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+            signal.signal(number, signal.SIG_IGN)  # nothing is left to interrupt

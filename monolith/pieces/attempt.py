@@ -1,5 +1,5 @@
 """One call of the model, run as one try: started, watched, stopped, and described for the screen."""
-import ctypes, inspect, io, json, linecache, os, signal, sys, threading, time, traceback
+import io, json, linecache, os, signal, sys, threading, time
 
 LIMIT = 12000
 
@@ -59,6 +59,7 @@ def written(name, args, kwargs):
 
 def fitted(fn, wanted):
     """The model's arguments in the order and the simple types that the function asks for."""
+    import inspect
     args, kwargs, plain = [], dict(wanted), True
     for key, parameter in inspect.signature(fn).parameters.items():
         if key not in kwargs or parameter.kind is not parameter.POSITIONAL_OR_KEYWORD:
@@ -97,11 +98,13 @@ def work(agent, item, run):
         if getattr(error, "expected", False):
             print(error)
         else:
+            import traceback
             print("".join(traceback.format_exception(type(error), error, trace)))
             name = os.path.basename(str(getattr(error, "filename", ""))).removesuffix(".py")
             if isinstance(error, FileNotFoundError) and m.is_made(name):
                 print(f"The code of your tool {name} is m.show({name!r}).")
-        item["result"] = getattr(error, "words", None) or m.piece("outcome").plain(f"{type(error).__name__}: {error}")
+        plain = m.piece("outcome").plain if not item.get("own") else lambda text: text.split("\n")[0]
+        item["result"] = getattr(error, "words", None) or plain(f"{type(error).__name__}: {error}")
     m.piece("watch").settle(item)
     m.piece("kept").tell()
 
@@ -114,13 +117,18 @@ def endless(item, thread, before, most):
         return did, used
     if used - before[1] < most:
         return before
-    ctypes.pythonapi.PyThreadState_SetAsyncExc(ctypes.c_ulong(thread.ident), ctypes.py_object(Endless))
+    throw(thread, Endless)
     return did, used - most + 5  # code that catches it is asked again
+
+
+def throw(thread, error):
+    import ctypes
+    ctypes.pythonapi.PyThreadState_SetAsyncExc(ctypes.c_ulong(thread.ident), ctypes.py_object(error))
 
 
 def interrupt(agent, thread, hard):
     """Raise Stopped in the running code and end its commands."""
-    ctypes.pythonapi.PyThreadState_SetAsyncExc(ctypes.c_ulong(thread.ident), ctypes.py_object(Stopped))
+    throw(thread, Stopped)
     sign = signal.SIGKILL if hard else signal.SIGTERM
     for process in list(agent["procs"]):
         try:
@@ -128,7 +136,7 @@ def interrupt(agent, thread, hard):
         except OSError:
             pass
     for pid, _ in m.piece("programs").table():
-        if pid not in m.s.get("left", ()):
+        if pid not in m.s.get("left", ()) and m.piece("programs").users(pid) == (agent is m.s.get("user")):
             try:
                 os.kill(pid, sign)
             except OSError:
@@ -163,6 +171,7 @@ def prepare(agent, name, wanted, item, why=""):
         return lambda: m.make(tool, item["note"])
     if name == "python":
         return lambda: m.python(item["code"], item)
+    import inspect
     fn = m._function(name)
     if "note" not in inspect.signature(fn).parameters:
         item["note"] = str(wanted.pop("note", ""))
@@ -196,18 +205,20 @@ def attempt(agent, name, wanted, why=""):
     if m.piece("guard").until() == "once":
         m.s["agent"]["allowed"].clear()
     agent["tries"] += 1
-    item = m.piece("attempt").blank(agent)
+    item, own = m.piece("attempt").blank(agent), agent is m.s.get("user")
+    item.update({"own": True} if own else {})
     run = prepare(agent, name, wanted, item, why)
     linecache.cache[item["id"]] = (len(item["code"]), None, item["code"].splitlines(True), item["id"])
     m.writing(agent, item=item)
     m.s["ran"] = m.s.get("ran", 0) + 1
-    since = os.path.getsize(m.s["log"]) if m.s["log"] else 0
+    log = m.s["log"] if not (own and m.s["agent"]["busy"]) else None  # it is the agent's programs that write there
+    since = os.path.getsize(log) if log else 0
     thread = threading.Thread(target=work, args=(agent, item, run), daemon=True)
     thread.start()
     asked, seen, did, patience = 0, since, (None, 0), 0 if m.s["screen"] else m.config().get("patience", 60)
     while thread.is_alive():
         thread.join(0.05)
-        if m.s["log"] and (size := os.path.getsize(m.s["log"])) != seen:  # a program that writes straight to the terminal
+        if log and (size := os.path.getsize(log)) != seen:  # a program that writes straight to the terminal
             seen, item["tail"] = size, m.tail(logged(max(since, size - 8000)))
             m.touch()
         if patience:
@@ -222,11 +233,13 @@ def attempt(agent, name, wanted, why=""):
                 break
     if agent["stop"]:
         item["halted"] = True  # for what is left of it: threads, and code that did not end
-    if m.s["log"]:
+    if log:
         text = logged(since)
         item["output"], item["lines"] = item["output"] + text, item.get("lines", 0) + text.count("\n")
     item["output"] = capped(item["output"]).rstrip()
     item.pop("tail", None)
     item.update(running=False, seconds=time.monotonic() - item["started"])
+    if own:
+        item["below"] = agent["items"][-1] is not item  # something stands under it already
     m.touch()
     return capped(item["output"], m.piece("model").cap(agent)) or ("(done, no output)" if item["ok"] else item["result"] or "failed")

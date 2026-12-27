@@ -14,8 +14,9 @@ def status(width):
     left = (agent.get("model") or "no model yet") + " · " + folder
     marked = m.s["ui"].get("marked") if m.s["ui"].get("near") else None  # what can be done with the chosen row
     does = marked and ("<CR> to close" if marked[1:] and marked[1] in m.s["ui"]["open"] else {"enter": "<CR> to go in", "up": "<CR> to go back", "copy": "<CR> to copy"}.get(marked[0], "<CR> to open"))
-    if agent.get("busy"):
-        seconds = max(0, int(time.monotonic() - agent["started"]))
+    since = agent["started"] if agent.get("busy") else m.s.get("user") and m.piece("user")._working()
+    if since is not None:
+        seconds = max(0, int(time.monotonic() - since))
         spent = "%ds" % seconds if seconds < 60 else "%dm %02ds" % divmod(seconds, 60)
         return left, spent + " · " + (does or ("<Esc> to go back" if m.s["ui"].get("path") else "<Esc> to stop"))
     if does:

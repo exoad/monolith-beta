@@ -11,7 +11,7 @@ def row(spans=(), bg=None, act=None):
 
 def place():
     """The items on the screen, whether work goes on there, and the calls that led there."""
-    items, busy, way = m.s["agent"]["items"], bool(m.s["agent"].get("busy")), []
+    items, busy, way = m.s["agent"]["items"], bool(m.s["agent"].get("busy") or (m.s.get("user") or {}).get("busy")), []
     for step in m.s["ui"].get("path") or []:
         found, busy_now, at = None, busy, way[-1]["id"] if way else ()
         while len(at) < len(step["id"]):  # one step may go through several agents
@@ -43,7 +43,7 @@ def turns(items, busy):
     """Lists of items, each from one message of the user to the next, and whether the turn is over."""
     out = []
     for it in items:
-        if it["kind"] == "user" or not out:
+        if it["kind"] == "user" or not out or out[-1][-1]["kind"] == "done":
             out.append([])
         out[-1].append(it)
     return [(t, i < len(out) - 1 or not busy or t[-1]["kind"] == "done") for i, t in enumerate(out)]
@@ -59,7 +59,8 @@ def parts(turn, over, path):
             every += [] if held(it) else [("call", one, ("call", one["id"])) for one in m.piece("entry").entries(it, path)]
         else:
             every.append((it["kind"], it, (it["kind"], (*path, it["n"]))))
-    calls = [i for i, p in enumerate(every) if p[0] == "call"]
+    mine = lambda p: p[0] == "call" and not p[1]["of"].get("own")  # what the user has typed is never folded
+    calls = [i for i, p in enumerate(every) if mine(p)]
     if calls and turn[-1].get("stopped") and not every[calls[-1]][1]["of"].get("ok"):  # it did not fail, the user ended it
         one = every[calls[-1]][1]
         every[calls[-1]] = ("call", {**one, "of": {**one["of"], "result": "stopped"}}, ("call", one["id"]))
@@ -67,7 +68,7 @@ def parts(turn, over, path):
         return every
     out, fold = [], None
     for i, p in enumerate(every):
-        if i < calls[-KEEP] and (p[0] in ("call", "thought") or p[0] == "text" and remark(p[1]) or p[0] == "notice" and not p[1].get("error")):
+        if i < calls[-KEEP] and (mine(p) or p[0] == "thought" or p[0] == "text" and remark(p[1]) or p[0] == "notice" and not p[1].get("error")):
             if fold is None:
                 fold = ("calls", [], ("calls", p[2][1]))
                 out.append(fold)
@@ -118,7 +119,7 @@ def draw(kind, it, key, width, live=False, place=None):
     if kind == "user":
         return [row([["  ", "text"]] + s, "band") for s in fit([[it["text"].strip("\n"), "text bold"]], width - 4)]
     if kind == "text":
-        return m.markdown(m.piece("tail").CODES.sub("", it["text"]), width - 4, it["n"], [["  ", "text"]])
+        return m.markdown(it["text"], width - 4, it["n"], [["  ", "text"]])
     if kind == "notice":
         side = [[m.piece("entry").SIDE, "border"]] if place else []
         return [row([["  ", "soft"], *side, *s]) for s in fit([[it["text"], "error" if it.get("error") else "soft"]], width - 6)]
@@ -161,26 +162,30 @@ def transcript(width):
     face, kept = (width, path, m.s.get("edits")), ui.get("drawn")
     if not kept or kept["face"] != face or kept["items"] is not items:
         kept = ui["drawn"] = {"face": face, "items": items, "rows": {}, "past": (None, [])}
-    rows, opened, every = [], [(k, repr(k)) for k in is_open], turns(items, busy)
+    rows, opened = [], [(k, repr(k)) for k in is_open]
+    begin = next((i for i in range(len(items) - 1, -1, -1) if items[i]["kind"] == "user" or i and items[i - 1]["kind"] == "done"), 0)  # of the last turn
     if way:  # inside another agent: whose it is, instead of the message that began it
         rows.append(m.piece("entry").line([["  ", "soft"]], m.piece("entry").spans(way[-1]["text"], width - 4), ("up",)))
-    what = len(every), frozenset(is_open), sum(bool(turn[-1].get("running")) for turn, _ in every[:-1])  # /stop ends programs of any turn
+    what = begin, frozenset(is_open)
+    if any(it.get("own") and it.get("running") for it in items[:begin]):
+        kept["past"] = None, []  # it goes on while the agent answers
     if kept["past"][0] != what:  # the turns before the last one do not change any more
-        old = [p for i, (turn, over) in enumerate(every[:-1]) for p in parts(turn, over, path) if not (way and i == 0 and p[0] == "user")]
+        old = [p for i, (turn, over) in enumerate(turns(items[:begin], False)) for p in parts(turn, over, path) if not (way and i == 0 and p[0] == "user")]
         kept["past"] = what, lay(rows, old, kept["rows"], opened, width)
     rows = kept["past"][1]
-    now = [p for turn, over in every[-1:] for p in parts(turn, over, path) if not (way and len(every) == 1 and p[0] == "user")]
-    newest = next((p for p in reversed(now) if p[0] != "thought" or m.piece("thought").spent(p[1], p[2])), None) if busy else None
+    now = [p for turn, over in turns(items[begin:], busy) for p in parts(turn, over, path) if not (way and begin == 0 and p[0] == "user")]
+    over = lambda p: p[0] == "call" and p[1]["of"].get("own") and not p[1]["of"].get("running")
+    newest = next((p for p in reversed(now) if not over(p) and (p[0] != "thought" or m.piece("thought").spent(p[1], p[2]))), None) if busy else None
     if newest and newest[0] == "call":  # the newest call or thought shows what comes out of it, until something else begins
         newest[1]["live"] = True
         m.piece("window").share([newest[1]])
     elif not busy:
         ui.update(windows={}, rooms={}, high={})
     late = items[-1] if items else None
-    if busy and late and (late["kind"] == "user" or late["kind"] == "try" and not late.get("running")):
+    if m.s["agent"].get("busy") and late and (late["kind"] == "user" or late["kind"] == "try" and not late.get("running")):
         now.append(("wait", None, ("wait", (*path, late["n"]))))
     rows = lay(rows, now, kept["rows"], opened, width, newest)
-    return still(rows, busy, (width, path, what[1], next((it["n"] for it in reversed(items) if it["kind"] == "user"), 0)))
+    return still(rows, busy, (width, path, what[1], items[begin]["n"] if begin else 0))
 
 
 def lay(rows, some, cache, opened, width, newest=None):

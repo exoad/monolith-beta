@@ -1,5 +1,4 @@
 """What the model can call: make, python, and every tool the agent made."""
-import inspect
 
 KINDS = {"str": "string", "int": "integer", "float": "number", "bool": "boolean", "list": "array", "dict": "object"}
 
@@ -18,6 +17,7 @@ def kind(parameter):
 
 def made(name):
     """One of the agent's own tools as a schema."""
+    import inspect
     fn, properties, required = m._function(name), {}, []
     for key, parameter in inspect.signature(fn).parameters.items():
         if parameter.kind in (parameter.VAR_POSITIONAL, parameter.VAR_KEYWORD):

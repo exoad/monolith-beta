@@ -23,7 +23,7 @@ def pause(ui, agent, now):
     """How long nothing will change by itself. Without anything that moves or ends the program sleeps until a key or news."""
     if ui["dirty"] or ui["aim"] is not None:
         return 0.016
-    if agent["busy"] or ui["light"]:
+    if agent["busy"] or ui["light"] or (m.s.get("user") or agent)["busy"]:
         return 0.03
     if ui["rest"] or m.term("late"):
         return 0.08
@@ -43,12 +43,13 @@ def one_pass(ui, data):
             event(ui, one)
             ui["dirty"] = True
     agent, now = m.s["agent"], time.monotonic()
-    ui["tick"] = int(now * 10) if agent["busy"] else ui["tick"]
+    works = agent["busy"] or bool(m.s.get("user") and m.piece("user")._working())
+    ui["tick"] = int(now * 10) if works else ui["tick"]
     if ui["say"] and ui["say"][1] < now:
         ui["say"] = None
     size, e = m.term("size"), ui["edit"]
-    looks = (size, m.s.get("version"), agent["id"], agent["busy"], len(agent["queue"]), bool(agent.get("question")), ui["say"], ui["tick"],
-             int(now * 25) if ui["light"] or agent["busy"] or ui["splash"] and now >= ui["splash"]["next"] else int(now / 3))
+    looks = (size, m.s.get("version"), agent["id"], works, len(agent["queue"]), bool(agent.get("question")), ui["say"], ui["tick"],
+             int(now * 25) if ui["light"] or works or ui["splash"] and now >= ui["splash"]["next"] else int(now / 3))
     if e["unsaved"] and now - e["unsaved"] > 1:
         e["unsaved"] = 0.0
         m.save_draft(m.composer("unsent"))
@@ -60,8 +61,8 @@ def one_pass(ui, data):
     if agent["id"] != ui.get("chat"):  # another chat: begin at its end
         ui.update(chat=agent["id"], path=[], rows_now=None, top=0, limit=0, follow=True, up=False, blank=0, aim=None, marked=None, picked=None, seen=0)
         for item in agent["items"]:
-            if item["kind"] == "user":
-                m.composer("remember", item["text"])
+            if item["kind"] == "user" or item.get("own"):
+                m.composer("remember", item.get("text") or "/" + item["code"])
     same = looks[:-1] == (ui.get("looks") or ())[:-1] and not (ui["dirty"] or ui["splash"] or ui["easing"]) and ui["aim"] is None
     ui.update(looks=looks, dirty=False)
     m.scroll("step")
@@ -102,7 +103,7 @@ def lights(ui):
     g, caret, (x, y, w, h) = ui["page"]
     g, now = list(g), time.monotonic()
     g[y:y + h] = map(list, g[y:y + h])
-    light(ui, g, x, y, w, h, m.s["agent"]["busy"])
+    light(ui, g, x, y, w, h, m.s["agent"]["busy"] or bool(m.s.get("user") and m.piece("user")._working()))
     for i in ui["shimmers"]:
         g[i] = [cell if cell[1][:8] != "shimmer:" else (cell[0], glint(cell[1], now), cell[2]) for cell in g[i]]
     return g, caret
@@ -207,8 +208,6 @@ def asking(ui, agent):
         return False
     if not ui.get("ask") or ui["ask"]["for"] is not waiting:
         ui["ask"] = {"for": waiting, "since": time.monotonic(), "yes": answers(waiting)[0][0] if "choices" in waiting else False, "chosen": False, "top": 0, "seen": 0, "whole": False, "width": 0}
-        if ui["list"] and ui["list"]["kind"] in ("help", "source"):
-            ui["list"] = None
     return True
 
 
@@ -246,7 +245,7 @@ def question(ui, agent, w, most):
             on = ask["yes"] == answer
             label = label if m.draw("width", label) < w - 2 else m.cells(label, w - 3)
             out.append(([["  ", "soft"], [label, "chosen text bold" if on else "soft"]], ("answer", answer)))
-        out.append(([["  ", "soft"], [("number, then <CR>" if agent["question"].get("only") else "number or your own words, then <CR>") if ready[0][0] is not None else "write your answer, then <CR>", "soft"]], None))
+        out.append(([["  ", "soft"], ["number or your own words, then <CR>" if ready[0][0] is not None else "write your answer, then <CR>", "soft"]], None))
         return out[-max(1, most):]
     row = []
     for answer, label in ready:
@@ -258,10 +257,10 @@ def question(ui, agent, w, most):
 
 def box(ui, g, agent, x, y, w, lines):
     """The text box. Inside is only text; a list or a question grows out of its upper edge; short facts sit in the edges."""
-    put, zones, foot, note = (lambda *p: m.draw("put", g, *p)), ui["zones"], y + lines + 1, ""
+    put, zones, foot = (lambda *p: m.draw("put", g, *p)), ui["zones"], y + lines + 1
     rows = question(ui, agent, w - 4, y - 1) if asking(ui, agent) else []
     if ui["list"]:
-        helps, note = m.menu("rows", w - 4, y - 1 - len(rows) - bool(rows))
+        helps = m.menu("rows", w - 4, y - 1 - len(rows) - bool(rows))
         rows += [None] * bool(rows and helps) + helps
     top = y - len(rows) - 1 if rows else y
     g[top:y] = map(list, g[top:y])  # the painted rows of the chat below it stay whole
@@ -296,7 +295,7 @@ def box(ui, g, agent, x, y, w, lines):
     room = w - 6 - (m.draw("width", right) + 3 if right else 0)
     if room > 4:
         put(x + 2, foot, " " + (left if m.draw("width", left) <= room else left[:room - 1] + "…") + " ", "soft")
-    note, style, act = facts(ui, agent, note)
+    note, style, act = facts(ui, agent)
     if note:
         note = note[:w - 8]
         at = x + w - 4 - m.draw("width", note)
@@ -305,11 +304,11 @@ def box(ui, g, agent, x, y, w, lines):
     return caret, x, top, w, foot - top + 1
 
 
-def facts(ui, agent, note):
+def facts(ui, agent):
     """The one thing to say on the upper edge: (text, style, what a click does)."""
     if ui["say"]:
         return ui["say"][0], "soft", None
-    if note:
+    if note := m.menu("hint"):
         return note, "soft", None
     if not ui["follow"] and ui["limit"] > ui["top"] and agent["items"] and not ui["list"]:
         new = sum(item["kind"] in ("user", "text") for item in agent["items"][ui["seen"]:])
@@ -388,7 +387,7 @@ def point(ui):
 
 def write(do, *args):
     used = m.composer(do, *args)
-    m.menu("follow")
+    m.menu("typed")
     return used
 
 
@@ -427,8 +426,6 @@ def free(ui):
 
 
 def letters(ui, text):
-    if text == "q" and ui["list"] and ui["list"]["kind"] == "source" and not ui["edit"]["text"]:
-        return m.menu("back")
     if ui["ask"]:
         ui["ask"]["chosen"] = False
     ui.update(typed=time.monotonic(), marked=None)
@@ -454,7 +451,7 @@ def reply(ui, name):
             ask.update(yes=ready[(ready.index(ask["yes"]) + (1 if name in ("tab", "down") else -1)) % len(ready)], chosen=True)
             return True
         known = word in map(str, range(1, len(ready) + 1)) and ask["yes"] is not None
-        if name == "enter" and word and not ask["chosen"] and (known or not ask["for"].get("only")) and not e["text"][:e["pos"]].endswith("\\") and not m.menu("command", e["text"]):
+        if name == "enter" and word and not ask["chosen"] and not e["text"][:e["pos"]].endswith("\\") and not m.menu("code", e["text"]):
             answer(ui, ready[int(word) - 1] if known else e["text"].strip())
             write("clear")
             return True
@@ -499,11 +496,13 @@ def press(ui, name):
     elif name == "ctrl+c":
         leave(ui, e, before and before[0] == name)
     elif name == "enter":
-        if e["text"][:e["pos"]].endswith("\\"):  # a backslash before enter: a new line
+        if e["text"][:e["pos"]].endswith("\\") and not m.menu("code", e["text"]):  # a backslash before enter: a new line
             e["mark"] = e["pos"] - 1
             write("type", "\n")
         elif e["text"].strip():
             send(ui, e)
+    elif name == "tab" and e["text"][:1] == "/" and not e["text"][:e["pos"]].rpartition("\n")[2].strip():
+        write("type", "    ")
     elif name in ("tab", "shift+tab"):
         mark(ui, 1 if name == "tab" else -1)
     elif name in ("alt+up", "alt+down"):
@@ -518,13 +517,12 @@ def press(ui, name):
         ui["picked"] = e["mark"] = None
         if ui["path"]:
             m.act(("up",))
-        elif agent["busy"]:
+        elif (m.s.get("user") or agent)["busy"] or agent["busy"]:  # first the user's own, and with it the work it waits for
+            who = m.s["user"] if (m.s.get("user") or {}).get("busy") else agent
             with m.s["lock"]:
-                waiting, agent["queue"][:] = "\n\n".join(agent["queue"]), []
-            m.stop()
-            m.piece("menu").give_back(ui, waiting)
-    elif name == "ctrl+k" and e["pos"] == len(e["text"]):
-        m.menu("begin")
+                waiting, who["queue"][:] = "\n\n".join(who["queue"]), []
+            m.stop(who)
+            m.piece("menu").give_back(waiting)
     elif name == "ctrl+o" and not m.composer("key", name):  # there it opens a paste
         expand(ui)
     elif name == "ctrl+l":
@@ -561,7 +559,7 @@ def send(ui, e):
     if text.strip() == ".." and ui["path"]:
         write("clear")
         return m.act(("up",))
-    if m.menu("command", text):
+    if m.menu("code", text):
         return m.menu("run")
     m.send(text.strip("\n"))
     m.composer("remember", text)

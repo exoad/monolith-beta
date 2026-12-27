@@ -9,6 +9,8 @@ from fake_server import FakeServer
 
 
 class Close(unittest.TestCase):
+    sh = "/bin/sh"
+
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
@@ -54,7 +56,7 @@ class Close(unittest.TestCase):
                 os.dup2(slave, n)
             os.chdir(self.home)
             os.environ.update(MONOLITH_HOME=str(self.home), PYTHONPATH=str(ROOT), PYTHONDONTWRITEBYTECODE="1", TERM="xterm-kitty")
-            os.execv(sys.executable, [sys.executable, "-m", "monolith", *words])
+            os.execv(self.sh, ["sh", str(ROOT / "monolith/mono.sh"), sys.executable, *words])
         os.write(report, b"%d\n" % pid)
         code = os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1])
         after = termios.tcgetattr(slave)
@@ -147,7 +149,7 @@ class Close(unittest.TestCase):
         self.until("The previous version of status is back")
         self.assertEqual([path.name for path in (self.home / "pieces").iterdir()], ["fetch.py"])
         self.type("/undo fetch\r")
-        self.until("Nothing changed matches")
+        self.until("Nothing matches")
         self.assertTrue((self.home / "pieces" / "fetch.py").exists())
 
     def test_ctrl_c_two_to_six_times(self):
@@ -220,25 +222,21 @@ class Close(unittest.TestCase):
                         self.type("\x03\x03")
                     self.ended((0, 130, -signal.SIGINT))
 
-    def test_settings_without_the_choice_ask_too(self):
-        (self.home / "config.json").write_text('{"models": {}}')
-        self.start(config=False, wait=False)
-        self.until("How long does your yes count?")
-        self.type("2\r")
-        self.read(0.5)
+    def test_the_first_start_asks_nothing(self):
+        self.start(config=False)
+        self.type("/yes once\r")
+        self.until("Your yes now counts for one step only.")
+        self.assertNotIn(b"Before something risky", self.seen)
         self.assertEqual(json.loads((self.home / "config.json").read_text())["yes"], "once")
 
-    def test_the_first_start_asks_one_thing(self):
-        self.start(config=False, wait=False)  # the question comes instead of the hint
-        self.until("How long does your yes count?")
-        self.type("2\r")
-        self.read(0.5)
-        self.assertEqual(json.loads((self.home / "config.json").read_text())["yes"], "once")
-        self.type("/quit\r")
-        self.ended()
+    def test_quit_while_the_users_own_python_runs(self):
         self.start()
-        self.read(0.5)
-        self.assertNotIn(b"How long does your yes count?", self.seen)
+        self.type("/while True: print('x')\r")
+        self.until("<Esc> to stop")
+        self.type("/print('loud')\r")
+        self.read(0.3)
+        self.type("/quit\r")
+        self.assertLess(self.ended(), 4)
 
     def test_errors_are_plain_sentences(self):
         env = {**os.environ, "MONOLITH_HOME": str(self.home), "PYTHONPATH": str(ROOT), "PYTHONDONTWRITEBYTECODE": "1"}

@@ -108,7 +108,7 @@ class Calls(unittest.TestCase):
 
     def test_another_agent_gives_back_what_it_wrote(self):
         _, tries = self.play(py("print(spawn('a'))"), choices({"content": "Half of the report"}, end="length"), "ok")
-        self.assertRegex(tries[0]["output"], r"^Half of the report\n\nThe child agent failed: This answer is cut off")
+        self.assertRegex(tries[0]["output"], r"^Half of the report\n\nThe agent failed: This answer is cut off")
 
 
 if __name__ == "__main__":

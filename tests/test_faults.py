@@ -352,7 +352,7 @@ class Itself(Case):
         m.draw("send", *m.frame("draw", 80, 40)), os.read(out, 65536)
         m.draw("send", *m.frame("draw", 80, 40))
         self.assertEqual(select.select([out], [], [], 0)[0], [])  # nothing new, nothing sent
-        m.edit("theme", '"base": "0c0c0f 232"', '"base": "0d0d10 233"')
+        m.edit("theme", '"base": "0c0c0f"', '"base": "0d0d10"')
         m.draw("send", *m.frame("draw", 80, 40))
         self.assertGreaterEqual(os.read(out, 65536).count(b"48;5;233"), 40)
 

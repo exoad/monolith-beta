@@ -47,6 +47,7 @@ def picture(seen, w=100, h=30):
 
 
 class Crash(unittest.TestCase):
+    sh = "/bin/sh"
     setUp, start, shell, finish = (test_close.Close.__dict__[name] for name in ("setUp", "start", "shell", "finish"))
     running, read, until, type = (test_close.Close.__dict__[name] for name in ("running", "read", "until", "type"))
 
@@ -224,6 +225,13 @@ for run in (os.system, sh, lambda x: os.popen(x).read(), lambda x: subprocess.ru
             self.assertNotRegex(text, r"[\x00-\x09\x0b-\x1f\x7f-\x9f]")
             self.assertIn("abcdefgh", text)
             self.assertNotRegex(text, r"\[31m|\[\?1049h|0;title", text)
+
+
+@unittest.skipUnless(os.path.exists("/bin/dash"), "there is no dash")
+class Dash(Crash):
+    """The same with the sh of Debian."""
+    sh = "/bin/dash"
+    test_a_slow_line = test_no_code_reaches_the_terminal = test_no_code_on_the_screen = None  # these are not about sh
 
 
 if __name__ == "__main__":

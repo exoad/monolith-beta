@@ -63,7 +63,7 @@ def mention(it):
         part = re.findall(r"\d+(?:\.\d+)?%", latest)
         return "running" + (" " + part[-1] if part else ""), "warn"
     if not it.get("ok"):
-        words = failed(result, text)
+        words = failed(result, text) if not it.get("own") else result or "stopped"
         quiet = words == "stopped" or words.startswith("not allowed")  # what the user did is not a failure
         return words, "soft" if quiet else "error bold"  # bold, so that color is not the only sign
     return worked(it, result, text), "soft"

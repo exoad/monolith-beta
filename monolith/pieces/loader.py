@@ -140,7 +140,8 @@ class Monolith:
     def _notice(self, text, error=False):
         agent = getattr(self.s["local"], "agent", None) or self.s.get("agent")
         if agent is None:
-            self.s["pending"].append((text, error))
+            if (text, error) not in self.s["pending"]:  # several versions may fail in the same way
+                self.s["pending"].append((text, error))
             return
         agent["notes"].append(text)
         self.touch({"kind": "notice", "text": text, "error": error}, agent)
@@ -323,7 +324,10 @@ def private_terminal(s):
     def failed(*error):
         import traceback
         os.write(s["tty_out"], "".join(traceback.format_exception(*error)).encode())
-    s.setdefault("screen", False)
+    s["screen"] = not {"run", "pieces", "undo", "remove", "restore", "--selfcheck", "--help", "-h"} & set(sys.argv[1:])
+    if "MONOLITH_NOTE" in os.environ:  # mono.sh waits for this program
+        s["note"] = int(os.environ.pop("MONOLITH_NOTE"))
+        os.set_inheritable(s["note"], False)
     s["tty_in"], s["tty_out"] = os.dup(0), os.dup(1)
     s["log"] = s["home"] / "output.log" if s["screen"] else None
     sys.excepthook = failed

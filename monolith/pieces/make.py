@@ -1,5 +1,5 @@
 """Keeps a function that ran in python as a tool, together with all that it needs. Nothing is typed again."""
-import ast, builtins, dis, importlib.util, inspect, os, re, sys, textwrap, types
+import ast, builtins, os, re, sys, textwrap, types
 from pathlib import Path
 
 FIXED = {"calendar", "collections", "dataclasses", "datetime", "decimal", "enum", "fractions", "functools", "itertools", "math",
@@ -54,6 +54,7 @@ def table(text):
 
 def outer(source):
     """The names that source takes from outside itself."""
+    import dis
     used, todo, top = set(), [compile(source, "<tool>", "exec")], set()
     while todo:
         code = todo.pop()
@@ -97,6 +98,7 @@ def gather(name, ran, folder, done, bad):
             return
         with open(path, encoding="utf-8") as file:
             return gather(name, table(file.read()), folder, done, bad)
+    import importlib.util
     if name not in ran and (name in sys.stdlib_module_names or importlib.util.find_spec(name)):
         source = f"import {name}"
     elif name not in ran:
@@ -180,6 +182,7 @@ def make(name, note=""):
                 m.undo(name) if old else m.remove(name)
                 raise NotMade(f"Not kept: {other} was changed after the line that made it. Build it in one statement or inside {name}, "
                               f"run {name} again, then call make.")
+    import inspect
     version, signature = len(m.history(name)) + 1, inspect.signature(m._function(name))
     agent["ran"].pop(name, None)
     agent["versions"][name], agent["space"][name] = version, getattr(m, name)

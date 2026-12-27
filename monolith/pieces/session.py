@@ -7,17 +7,24 @@ def session(agent=None):
     agent = agent or m.s["agent"]
     path = m.s["home"] / "sessions" / (agent["id"] + ".jsonl")
     items, messages, rows = agent["items"], agent["messages"], []
-    before, size = (agent["saved"][:], agent.get("rewritten", False)), path.stat().st_size if path.exists() else 0
-    if not agent["asks"]:
+    before, size = (agent["saved"][:], agent.get("rewritten", False), agent.get("late", [])), path.stat().st_size if path.exists() else 0
+    first = [*agent["asks"][:1], *("/" + x["code"] for x in items if x.get("own"))]
+    if not first:
         return path
     if not size:
-        rows.append({"id": agent["id"], "cwd": agent["cwd"], "when": time.time(), "title": agent["asks"][0][:200]})
+        rows.append({"id": agent["id"], "cwd": agent["cwd"], "when": time.time(), "title": first[0][:200]})
         agent["saved"] = [0, 0]
+    late = agent.get("late", [])  # calls of the user that still ran when what follows them was written
+    rows += [{"item": item} for item in late if not item["running"]]
+    agent["late"] = [item for item in late if item["running"]]
     while agent["saved"][0] < len(items):
         item = items[agent["saved"][0]]
-        if item.get("running") is True or item.get("done") is False:
+        if item.get("running") is True and item.get("own"):
+            agent["late"].append(item)
+        elif item.get("running") is True or item.get("done") is False:
             break
-        rows.append({"item": item})
+        else:
+            rows.append({"item": item})
         agent["saved"][0] += 1
     if agent.pop("rewritten", False):
         rows.append({"messages": messages})
@@ -34,7 +41,7 @@ def session(agent=None):
         agent["unsaved"] = False
         m.piece("term").note(agent["id"])
     except OSError as error:  # the work goes on, and the next time all of it is written
-        agent["saved"], agent["rewritten"] = before
+        agent["saved"], agent["rewritten"], agent["late"] = before
         if path.exists() and path.stat().st_size > size:
             os.truncate(path, size)
         agent["failed"] = True

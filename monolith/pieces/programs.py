@@ -42,6 +42,14 @@ def short(rows):
     return [" ".join([c.split()[0].rsplit("/", 1)[-1], *c.split()[1:]])[:80] for _, c in rows if c.strip()]
 
 
+def users(pid):
+    """True for a program that the user's own Python has started."""
+    try:
+        return os.getpgid(pid) in (m.s.get("user") or {}).get("groups", ())
+    except OSError:
+        return False
+
+
 def programs():
-    """Short names of what still runs."""
-    return short(table())
+    """Short names of what the agent started and that still runs."""
+    return short([row for row in table() if not users(row[0])])

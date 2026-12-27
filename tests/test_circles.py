@@ -79,7 +79,7 @@ class Circles(unittest.TestCase):
 
     def test_a_child_ends_too(self):
         self.play(py("spawn('look')"), *[WAIT] * 21, "ok")
-        self.assertIn("The child agent failed: Stopped, because", self.server.requests[-1]["messages"][-1]["content"])
+        self.assertIn("The agent failed: Stopped, because", self.server.requests[-1]["messages"][-1]["content"])
 
 
 if __name__ == "__main__":

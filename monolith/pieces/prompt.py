@@ -12,7 +12,7 @@ def prompt(agent):
         "and edits of the program, and similar work comes back with other data. When a tool is wrong, define it again in "
         "`python`, run it, and `make` keeps the better one.", "",
         "In `python` and in tools you have sh(command), read, write, replace, http, spawn(task), ask(question, choices), "
-        "quit() and your tools by name. `m` is this program itself: m.pieces(), m.show(name), m.edit(name, old, new), "
+        "quit() and your tools by name; `user.x` is the user's own variable x. `m` is this program itself: m.pieces(), m.show(name), m.edit(name, old, new), "
         "m.undo(name) read and change any part, the screen too. What shall hold from now on takes m.edit, of \"prompt\" for how "
         "you answer, and is done when that says \"live\".", "",
         "The answer is short, plain text, no LaTeX, and contains what was asked for; the user does not see what tools print.", "",

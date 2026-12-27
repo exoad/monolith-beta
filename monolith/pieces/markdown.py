@@ -108,7 +108,8 @@ def markdown(text, width, key=None, margin=()):
     old, before, i, rows, was = ui.get("written") or (None, [], 0, [], "")
     if old != face or i >= len(lines) - 1 or lines[:i] != before[:i]:
         i, rows, was = 0, [], ""
-    rows = list(rows)
+    lines[i:] = [m.piece("tail").CODES.sub("", line) for line in lines[i:]]
+    rows, final = list(rows), None
     fit = m.piece("wrap").spans
     add = lambda s, **k: rows.append({"spans": [*margin, *s] if s else [], "bg": None, "act": None, **k})
 
@@ -124,7 +125,7 @@ def markdown(text, width, key=None, margin=()):
 
     while i < len(lines):
         if key is not None and not para and i < len(lines) - 1:  # what stands above a whole line is final
-            ui["written"] = face, lines, i, rows[:], was
+            final = i, len(rows), was
         line = lines[i].replace("\t", "    ")
         bare = line.strip()
         fence = re.match(r"^\s*(```+|~~~+)\s*([\w+-]*)", line)
@@ -201,6 +202,8 @@ def markdown(text, width, key=None, margin=()):
         was = kind
         i += 1
     flush()
+    if final:
+        ui["written"] = face, lines, final[0], rows[:final[1]], final[2]
     while rows and not rows[-1]["spans"]:
         rows.pop()
     return rows

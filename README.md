@@ -2,7 +2,7 @@
 <h1 align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/logo-dark.svg"><img src="docs/logo-light.svg" width="340" alt="Monolith"></picture></h1>
 <p align="center"><b>The barebones, recursive agent harness for any domain.</b></p>
 <p align="center">We don't make features. We take them away. You add them.</p>
-<p align="center"><sub>Starts at about 350 KB · 70 pieces · 0 dependencies</sub></p>
+<p align="center"><sub>Starts at about 350 KB · 71 pieces · 0 dependencies</sub></p>
 <p align="center"><img src="docs/demo.gif" width="720" alt="One terminal changes itself, then many others, each different"></p>
 
 
@@ -34,7 +34,7 @@ Type `mono`, then this first:
 Read your own pieces. Then ask me, one at a time:
 what I'll use you for, how you should talk, and how you should look.
 Then rewrite yourself while I watch: your prompt, your colors,
-one new slash command and one tool I'll actually need.
+and one tool I'll actually need, that I can call with / too.
 Tell me what you changed and how to undo it.
 ```
 
@@ -46,6 +46,14 @@ always answer in Dutch
 ask me before every git commit
 use the Nord colors
 turn yourself off
+```
+
+`/` makes the box Python, your own. You are the first call: `/quit` is `quit()`.
+
+```python
+/x = 5
+/files = read(".")
+/for f in files: agent(f"check {f}")
 ```
 
 ## Your agent doesn't need so much shit
@@ -91,8 +99,9 @@ mono restore       list the kept copies
 mono restore TEXT  bring back by name
 ```
 
-In the chat: `/help`, `/undo`, `/quit`, `<Esc>` to stop the work,
-`/yes` for how long a yes counts. `mono run` refuses what needs a yes.
+In the chat: `/help`, `/undo`, `/quit`, and every tool your agent made, such as
+`/its_name(...)`. `<Esc>` stops the work, `/yes` changes how long a yes counts.
+`mono run` refuses what needs a yes.
 
 <details><summary>Settings</summary>
 

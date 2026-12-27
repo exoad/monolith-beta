@@ -1,4 +1,5 @@
 """The text being written: editing, undo, history and drawing it. Everything is in m.s["ui"]["edit"]."""
+import re
 import time
 
 FIRST = 0xF0000  # a long paste is one private character in the text; "pastes" says what it stands for
@@ -138,7 +139,7 @@ def write(e, text):
 
 def paste(e, text):
     text = clean(text)
-    if text.count("\n") >= 8 or len(text) > 1500:
+    if (text.count("\n") >= 8 or len(text) > 1500) and (len(text) > 20000 or (e["text"] or text)[:1] != "/"):  # Python stays in sight
         c = chr(FIRST + len(e["pastes"]))
         e["pastes"][c] = text
         return change(e, *span(e), c)
@@ -239,6 +240,8 @@ def key(e, name):
         return False
     if a == b:
         a, b = erase[name]()
+        if name == "backspace" and text[:1] == "/" and pos > line and not text[line:pos].strip(" "):
+            a = line + (pos - line - 1) // 4 * 4  # a step of indentation
     if a != b:
         if name not in ("backspace", "delete"):
             e["cut"] = whole(e, a, b)
@@ -301,6 +304,19 @@ def height(e, width, limit):
     return max(1, min(limit, len(rows(e))))
 
 
+def colors(e):
+    """The color of every character of Python, or None for a message."""
+    text = e["text"]
+    if not m.menu("code", text):
+        return None
+    if (e.get("colors") or [None])[0] != text:
+        name = re.match(r"/\w*", text)[0]
+        out = ["tool"] * len(name) if name == "/" or callable(m.piece("user")._look(name[1:])) else ["tool"]
+        whole = [c for line in m.piece("highlight").lines(text[1:].split("\n")) for t, style in line + [["\n", "text"]] for c in [style] * len(t)]
+        e["colors"] = text, out + whole[len(out) - 1:]
+    return e["colors"][1]
+
+
 def draw(e, g, x, y, w, h):
     lines, (a, b) = rows(e), span(e)
     at, column = caret(e, lines)
@@ -308,11 +324,12 @@ def draw(e, g, x, y, w, h):
         e["top"], e["follow"] = min(max(e["top"], at - h + 1), at), False
     e["top"] = top = max(0, min(e["top"], len(lines) - h))
     if not e["text"] and not m.s["ui"].get("ask"):
-        m.draw("put", g, x, y, "Ask anything" + ", or / for commands" * (w > 31), "hint", None, x + w)
+        m.draw("put", g, x, y, "Ask anything" + ", or / for Python" * (w > 31), "hint", None, x + w)
+    tones = colors(e)
     for i, (start, _, row) in enumerate(lines[top:top + h]):
         left = x
         for c in row:
-            m.draw("put", g, left, y + i, c[2], "soft" if c[4] else "text", "band" if a <= c[0] < b else None, x + w)
+            m.draw("put", g, left, y + i, c[2], "soft" if c[4] else tones[c[0]] if tones else "text", "band" if a <= c[0] < b else None, x + w)
             left += c[3]
         if not row and a <= start < b:
             m.draw("put", g, x, y + i, " ", "text", "band")

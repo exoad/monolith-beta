@@ -14,7 +14,7 @@ def size(messages):
 
 def alive(agent):
     """What still exists although the conversation is shortened."""
-    names = [n for n, v in agent["space"].items() if not n.startswith("_") and n != "m" and not hasattr(v, "piece")]
+    names = [n for n, v in agent["space"].items() if not n.startswith("_") and n not in ("m", "user") and not hasattr(v, "piece")]
     return (f"Still alive: the variables in python ({', '.join(names[-60:]) or 'none'}); your tools "
             f"({', '.join(m.s['tools']) or 'none'}); the whole session in "
             f"{m.s['home'] / 'sessions' / (agent['id'] + '.jsonl')}.")

@@ -9,18 +9,18 @@ def selfdraw():
     items = [{"n": 1, "kind": "user", "text": "Hello"}, {"n": 2, "kind": "text", "text": "# Title\n\nSome **bold** words.", "done": True},
              {"n": 3, "kind": "notice", "text": "A notice", "error": True},
              *({"n": n, "kind": "try", "event": "ran", "tool": "python", "code": "print(1)\nprint(2)", "note": "count", "ok": n < 6, "result": "2", "output": "1\n2", "seconds": 2} for n in (4, 5, 6)),
-             {"n": 7, "kind": "done", "seconds": 3}]
+             {"n": 7, "kind": "try", "own": True, "event": "ran", "tool": "python", "code": "x = 1\nx", "ok": True, "result": "1", "output": "1"}, {"n": 8, "kind": "done", "seconds": 3}]
     try:
         for w, h in ((100, 30), (40, 12), (150, 50)):
             for some in ([], items):
                 m.s["ui"] = {}
                 m.s["agent"] = {"id": "sample", "cwd": "/tmp", "model": "sample", "busy": True, "started": time.monotonic() - 3, "percent": 82,
                                 "queue": ["and then this"], "items": some, "question": None}
-                for text, ask in (("", None), ("hello\nwörld 日本", {"text": "Go on?", "kind": "sample"}), ("", {"text": "Which?", "kind": "", "choices": ["red", "blue"]}), ("/", None), ("/help", None)):
+                for text, ask in (("", None), ("hello\nwörld 日本", {"text": "Go on?", "kind": "sample"}), ("", {"text": "Which?", "kind": "", "choices": ["red", "blue"]}), ("/", None), ("/model ", None), ("/for x in range(3):\n    print(x)", None)):
                     m.s["agent"]["question"] = ask
                     m.frame("draw", w, h)
                     m.composer("set", text)
-                    m.menu("follow")
+                    m.menu("typed")
                     grid, caret = m.frame("draw", w, h)
                     assert len(grid) == h and all(len(row) == w for row in grid), "the grid has the wrong size"
                     m.draw("send", grid, caret, True)

@@ -1,5 +1,5 @@
-"""Runs the agent's Python in its persistent namespace."""
-import ast, sys
+"""Runs Python in the persistent namespace of an agent, or of the user."""
+import ast, sys, types
 
 
 def summary(tree, code):
@@ -21,14 +21,21 @@ def python(code, item):
     space, file = agent["space"], item["id"]
     space.setdefault("__name__", "__python__")
     space["m"] = m
-    for name in m.s["bare"] | set(m.s["tools"]):
-        if m.is_tool(name):
-            space.setdefault(name, getattr(m, name))
+    if agent is not m.s.get("user"):  # to the user everything is there by name already
+        for name in m.s["bare"] | set(m.s["tools"]):
+            if m.is_tool(name):
+                space.setdefault(name, getattr(m, name))
+        seen = space.setdefault("user", types.SimpleNamespace())
+        if type(seen) is types.SimpleNamespace:  # what the level above has: its variables
+            seen.__dict__.clear()
+            seen.__dict__.update({k: v for k, v in (m.s.get("user") or {"space": {}})["space"].items() if k[0] != "_" and k != "m"})
     sys.modules["m"] = m  # some models write `import m`
     tree = ast.parse(code, file)
     item["call"] = summary(tree, code)
     for node in tree.body:
         if node is tree.body[-1] and isinstance(node, ast.Expr):
-            return eval(compile(ast.Expression(node.value), file, "eval"), space)
+            value = eval(compile(ast.Expression(node.value), file, "eval"), space)
+            space["_"] = value if value is not None else space.get("_")
+            return value
         exec(compile(ast.Module([node], []), file, "exec"), space)
         m.piece("make").note(agent["ran"], code, [node])

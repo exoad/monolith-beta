@@ -2,6 +2,10 @@
 import time
 
 
-def copy(text):
-    m.clipboard(text)
+def copy(text=None) -> None:
+    """Copy the last answer, or this text."""
+    text = text or next((x["text"].strip() for x in reversed(m.s["agent"]["items"]) if x["kind"] == "text"), None)
+    if text is None:
+        raise m.piece("model").fail("There is no answer to copy yet.")
+    m.clipboard(str(text))
     m.s["ui"]["say"] = "Copied.", time.monotonic() + 1.5
