@@ -1,0 +1,25 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "monolith-harness"
+version = "0.1.0"
+description = "The barebones, recursive agent harness for any domain."
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "Apache-2.0" }
+dependencies = []
+
+[project.urls]
+Repository = "https://github.com/exoad/monolith-beta"
+
+[project.scripts]
+mono = "monolith.__main__:m"
+monolith = "monolith.__main__:m"
+
+[tool.setuptools]
+packages = ["monolith"]
+
+[tool.setuptools.package-data]
+monolith = ["pieces/*.py"]

@@ -1,0 +1,5 @@
+- **Version**: what `git -C ~/monolith rev-parse --short HEAD` prints.
+- **System**: its name and version, `python3 --version`, the terminal, the model and its server.
+- **What you typed**, what you expected, and what happened instead. A screenshot helps. Does it also happen with `mono --safe`?
+- **The chat, only if you want**: `python3 ~/monolith/tools/look.py last`.
+- **Read the chat before you post it.** It can hold private things: names, paths, contents of files, keys. Everybody can see an issue.

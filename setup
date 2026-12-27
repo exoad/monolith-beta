@@ -1,0 +1,688 @@
+#!/bin/sh
+""":"
+# First half, for sh: find a Python that is new enough and hand over to it. macOS's own is too old, and asking it may open a window.
+for p in "$(command -v python3)" python3.14 python3.13 python3.12 python3.11 python3.15 \
+    /opt/homebrew/bin/python3 /usr/local/bin/python3 /opt/local/bin/python3.1? /Library/Frameworks/Python.framework/Versions/3.*/bin/python3 \
+    /opt/homebrew/bin/python3.1? /usr/local/bin/python3.1? "$HOME"/.local/bin/python3.1? "$HOME"/.local/share/uv/python/*/bin/python3 \
+    "$HOME"/.pyenv/versions/*/bin/python3 /usr/bin/python3.1? /usr/bin/python3; do
+    [ "$p" = /usr/bin/python3 ] && [ -d /System/Library ] && continue
+    "$p" -c "import sys; sys.exit(sys.version_info < (3, 11))" 2>/dev/null && exec "$p" "$0" "$@"
+done
+echo "Monolith needs Python 3.11 or newer. Get it here, then run setup again: https://www.python.org/downloads/"
+[ -t 0 ] && [ $# = 0 ] || echo "{\"ok\": false, \"error\": \"python\"}"
+exit 3
+":"""
+import argparse, codecs, contextlib, getpass, json, os, re, runpy, select, shlex, shutil, signal, ssl, subprocess, sys, tempfile
+import urllib.error, urllib.request
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent
+USER = Path.home()
+HOME = Path(os.environ.get("MONOLITH_HOME") or USER / ".monolith").resolve()
+COMMAND = USER / ".local/bin/mono"
+MARK = "# added by monolith setup"
+
+# One row, one entry in the list. "starts": how its keys begin, only where that is certain. "best": which models to propose, in this order;
+# "model": the one to take without asking for the list, which a restricted key may not read. "context": above it xAI costs double.
+SERVICES = [
+    {"name": "xai", "text": "Beta key", "hint": "invite only", "url": "https://api.x.ai/v1", "keys": "your invite", "starts": "xai-", "model": "grok-4.7", "context": 128000},
+    {"name": "key", "text": "I have a key", "hint": "from anywhere"},
+    {"name": "openrouter", "text": "OpenRouter", "hint": "all models, one key", "url": "https://openrouter.ai/api/v1",
+     "keys": "openrouter.ai/keys", "starts": "sk-or-v1-", "best": ["openrouter/auto-code$", "openrouter/auto$"]},
+    {"name": "openai", "text": "OpenAI", "url": "https://api.openai.com/v1", "keys": "platform.openai.com/api-keys",
+     "best": [r"gpt-[\d.]+-sol$", r"gpt-[\d.]+-terra$", r"gpt-[\d.]+-luna$"]},
+    {"name": "anthropic", "text": "Anthropic", "url": "https://api.anthropic.com/v1", "keys": "platform.claude.com/keys/api-keys",
+     "starts": "sk-ant-api03-", "best": ["claude-sonnet-"], "hint": "plans don't work here: Anthropic doesn't allow it"},
+    {"name": "other", "text": "Other address"},
+]
+LOCAL = [("ollama", "Ollama", 11434), ("lmstudio", "LM Studio", 1234), ("llama", "llama.cpp", 8080), ("vllm", "vLLM", 8000)]
+NOCHAT = re.compile(r"embed|whisper|tts|image|imagine|audio|realtime|moderation|dall-e|sora|rerank|transcri|video|babbage|davinci|:batch", re.I)
+meaning = runpy.run_path(str(ROOT / "monolith/pieces/model.py"))["meaning"]  # the words for a refusal, as in mono
+CODES = {"stopped": 1, "key": 4, "model": 6, "unreachable": 7, "question": 8, "other": 9}
+
+# Tries a model the way mono will use it: a call, and the answer after its result.
+TRY = """
+import json, os, sys, threading
+from pathlib import Path
+m = type("M", (), {})()
+m.s = {"home": Path(sys.argv[2]), "shipped": Path(sys.argv[3])}
+exec(compile((m.s["shipped"] / "loader.py").read_text(), "loader", "exec"), space := {"m": m})
+space["loader"](m)
+agent = {"model": None, "stop": False, "notes": [], "items": []}
+timer = threading.Timer(300, agent.update, kwargs={"stop": True})
+timer.daemon = True
+timer.start()
+tools = [{"type": "function", "function": {"name": "ready", "description": "Tell that you are ready.", "parameters": {"type": "object", "properties": {}}}}]
+chat = [{"role": "user", "content": "Call the function ready, then say ok."}]
+try:
+    said = m.model(agent, chat, tools, show=False)
+    calls = said.get("tool_calls")
+    if calls:
+        said.pop("cut", None)
+        m.model(agent, [*chat, said, *({"role": "tool", "tool_call_id": call["id"], "content": "yes"} for call in calls)], tools, show=False)
+    out = ["other", "It took too long."] if agent["stop"] else ["", ""] if calls else ["model", "it called no tool"]
+except Exception as error:
+    out = [getattr(error, "word", "") or "other", str(error)]
+os.write(m.s["tty_out"], json.dumps(out).encode())
+"""
+
+
+class Leave(Exception):
+    """The end without a result: what to say, and the word for it in CODES."""
+    def __init__(self, text, word="other"):
+        super().__init__(text)
+        self.word = word
+
+
+# ---- the screen: a few rows under the prompt ----
+
+WIZARD = sys.stdin.isatty() and sys.stdout.isatty() and os.environ.get("TERM", "dumb") != "dumb"
+sys.stdout.reconfigure(errors="replace")
+BLOCK = "█" if "utf" in (sys.stdout.encoding or "").lower() else "#"
+BOLD, DIM = "\x1b[1m", "\x1b[2m"
+drawn, waiting = 0, ""
+decode = codecs.getincrementaldecoder("utf-8")("ignore").decode
+
+
+@contextlib.contextmanager
+def screen():
+    """Keys come one by one and are not shown, the caret is hidden; both are put back whatever happens."""
+    if not WIZARD:
+        yield
+        return
+    import termios
+    fd, before = sys.stdin.fileno(), termios.tcgetattr(sys.stdin)
+    now = termios.tcgetattr(fd)
+    now[3] &= ~(termios.ICANON | termios.ECHO)
+    now[6][termios.VSUSP] = bytes([os.fpathconf(fd, "PC_VDISABLE") & 255])
+    now[6][termios.VMIN], now[6][termios.VTIME] = 1, 0
+    for name in ("SIGTERM", "SIGHUP"):
+        signal.signal(getattr(signal, name), lambda number, _: sys.exit(128 + number))
+    try:
+        termios.tcsetattr(fd, termios.TCSADRAIN, now)
+        print("\x1b[?25l", end="", flush=True)
+        yield
+    finally:
+        with contextlib.suppress(OSError):
+            print("\x1b[?25h", end="", flush=True)
+        termios.tcsetattr(fd, termios.TCSADRAIN, before)
+
+
+def paint(*rows):
+    """Draw rows of (text, style) parts over the last ones; each is cut at the edge, so that none takes two lines."""
+    global drawn
+    wide, out = shutil.get_terminal_size().columns - 1, []
+    for row in rows:
+        left, line = wide, ""
+        for text, style in row:
+            text = text[:left]
+            left -= len(text)
+            line += style + text + "\x1b[0m" * bool(style)
+        out.append(line)
+    print("\r" + f"\x1b[{drawn - 1}A" * (drawn > 1) + "\x1b[J" + "\n".join(out), end="", flush=True)
+    drawn = len(rows)
+
+
+def fold(label, text):
+    """What was answered stays as one line."""
+    global drawn
+    if WIZARD:
+        paint([(f"{label:<9}", BOLD), (text, "")])
+        drawn = 0
+        print()
+    else:
+        print(f"{label:<9}{text}", flush=True)
+
+
+def tell(text):
+    """A sentence under the lines, broken between words."""
+    global drawn
+    if WIZARD:
+        paint([])
+        drawn = 0
+    import textwrap
+    print(textwrap.fill(text, max(20, shutil.get_terminal_size().columns - 1), break_long_words=False, break_on_hyphens=False), flush=True)
+
+
+def more(seconds):
+    return bool(waiting or select.select([sys.stdin], [], [], seconds)[0])
+
+
+def press():
+    """The next key: a character, or "up", "down", "esc", "enter", "back"; "" for one that means nothing here."""
+    global waiting
+    while not waiting or waiting == "\x1b" and more_bytes() or re.fullmatch(r"\x1b[\[O][\d;?]*", waiting) and more_bytes():
+        data = os.read(sys.stdin.fileno(), 4096)
+        if not data:
+            raise Leave("Nothing was changed.", "stopped")
+        waiting += decode(data)
+    found = re.match(r"\x1b[\[O][\d;?]*[A-Za-z~]|\x1b?.", waiting, re.S)[0] if waiting != "\x1b" else waiting
+    waiting = waiting[len(found):]
+    if found == "\x1b":
+        return "esc"
+    if found[0] == "\x1b":
+        return {"A": "up", "B": "down"}.get(found[-1], "") if len(found) == 3 else ""
+    return {"\r": "enter", "\n": "enter", "\x7f": "back", "\b": "back"}.get(found, found if found.isprintable() else "")
+
+
+def more_bytes():
+    return select.select([sys.stdin], [], [], 0.15)[0]
+
+
+def leave():
+    raise Leave("Nothing was changed.", "stopped")
+
+
+def choose(label, rows, search=False):
+    """One of rows, (text, hint) each: its number. The first is taken by Enter alone. With search, typing filters them."""
+    if not WIZARD:
+        print(label)
+        for number, (text, hint) in enumerate(rows, 1):
+            print(f"{number:>3} {text}" + f"  ({hint})" * bool(hint))
+        while True:
+            said = answer("Number (Enter for 1): ") or "1"
+            if said.isdigit() and 0 < int(said) <= len(rows):
+                return int(said) - 1
+    on, top, typed = 0, 0, ""
+    while True:
+        fits = [i for i, (text, _) in enumerate(rows) if typed.lower() in text.lower()]
+        high = max(1, min(8, len(rows), shutil.get_terminal_size().lines - 3))
+        on = max(0, min(on, len(fits) - 1))
+        top = max(min(top, on), on - high + 1)
+        shown = [[(f"{label:<9}", BOLD), (typed or "type to search" * search, "" if typed else DIM)]]
+        for at, i in enumerate(fits[top:top + high], top):
+            text, hint = rows[i]
+            shown.append([((BLOCK if at == on else " ") + " " + ("" if search else f"{i + 1} ") + text, BOLD * (at == on)), ("  " + hint, DIM)])
+        shown += [[("  nothing matches", DIM)]] * (not fits)
+        paint(*shown, [(f"  {on + 1}/{len(fits)}" * (len(fits) > high) + "  Up, Down, Enter. Esc leaves.", DIM)])
+        key = press()
+        if key == "esc":
+            leave()
+        elif key == "enter" and fits:
+            return fits[on]
+        elif key in ("up", "down"):
+            on = (on + (1 if key == "down" else -1)) % max(1, len(fits))
+        elif search and (key == "back" or len(key) == 1):
+            typed, on, top = typed[:-1] if key == "back" else typed + key, 0, 0
+        elif key.isdigit() and 0 < int(key) <= len(rows):
+            return int(key) - 1
+
+
+def answer(text, hidden=False):
+    """A line in plain mode."""
+    try:
+        if hidden and sys.stdin.isatty():
+            return getpass.getpass(text).strip()
+        print(text, end="", flush=True)
+        line = sys.stdin.readline()
+    except EOFError:
+        line = ""
+    if not line:
+        raise Leave("Nothing was changed: a question had no answer. See SETUP.md for the options.", "question")
+    return line.strip()
+
+
+def line(label, hint, hidden=False):
+    """One line of text. What is pasted counts as one, also with line ends in it."""
+    if not WIZARD:
+        return answer(f"{label} ({hint}): ", hidden)
+    text = ""
+    while True:
+        shown = "•" * min(len(text), 24) if hidden and BLOCK != "#" else "*" * min(len(text), 24) if hidden else text
+        paint([(f"{label:<9}", BOLD), (shown or hint, "" if text else DIM)])
+        key = press()
+        if key == "esc":
+            leave()
+        elif key == "enter" and not more(0.15):
+            return text.strip()
+        elif key == "back":
+            text = text[:-1]
+        elif len(key) == 1:
+            text += key
+
+
+# ---- the services ----
+
+def ask(url, key="", data=None, seconds=20):
+    """The JSON that an address answers."""
+    headers = {"User-Agent": "monolith", "Content-Type": "application/json", **({"Authorization": "Bearer " + key} if key else {})}
+    with urllib.request.urlopen(urllib.request.Request(url, data and json.dumps(data).encode(), headers), timeout=seconds) as response:
+        return json.load(response)
+
+
+def listing(url, key="", seconds=20):
+    """The models of a server, the newest first."""
+    rows = ask(url + "/models", key, seconds=seconds)["data"]
+    return sorted((row for row in rows if row["id"]), key=lambda row: str(row.get("created") or row.get("created_at") or ""), reverse=True)
+
+
+def usable(service, rows):
+    """The models that can work here, as far as the server tells."""
+    rows, root = [row for row in rows if not NOCHAT.search(row["id"]) and "tools" in (row.get("supported_parameters") or ["tools"])], service["url"][:-3]
+    with contextlib.suppress(OSError, ValueError, KeyError, TypeError):
+        if service["name"] == "ollama":
+            rows = [row for row in rows if "tools" in ask(root + "/api/show", data={"model": row["id"]}, seconds=3).get("capabilities", ["tools"])]
+        if service["name"] == "lmstudio":
+            known = {row["key"]: (row.get("capabilities") or {}).get("trained_for_tool_use") for row in ask(root + "/api/v1/models", seconds=3)["models"]}
+            rows = [row for row in rows if known.get(row["id"], True)]
+    return rows
+
+
+def found():
+    """What runs on this computer and has a model that can work."""
+    out = []
+    for name, text, port in LOCAL:
+        service = {"name": name, "text": text, "url": f"http://127.0.0.1:{port}/v1", "local": True}
+        with contextlib.suppress(OSError, ValueError, KeyError, TypeError, AttributeError):
+            if rows := usable(service, listing(service["url"], seconds=1)):
+                out.append({**service, "hint": "on this computer"})
+    return out
+
+
+def room(service, model, row):
+    """The context size, where only asking elsewhere tells it."""
+    with contextlib.suppress(OSError, ValueError, KeyError, TypeError, IndexError, StopIteration):
+        if service["name"] == "ollama":
+            return next(one["context_length"] for one in ask(service["url"][:-3] + "/api/ps", seconds=3)["models"] if one["name"] == model)
+        if service["name"] == "lmstudio":
+            one = next(one for one in ask(service["url"][:-3] + "/api/v1/models", seconds=3)["models"] if one["key"] == model)
+            return one["loaded_instances"][0]["config"]["context_length"]
+    return row.get("max_input_tokens")
+
+
+def why(service, word, text):
+    """(word, sentence) for what went wrong; word is what model.py calls it, and then text begins with the sentence."""
+    host = service["url"].split("/")[2]
+    if word in ("key", "credit", "busy"):
+        more = {"credit": f" Add some: {service.get('keys', host).split('/')[0]}", "busy": " Wait a minute."}.get(word, "")
+        return word, f"{service['text']}: {text.split('.')[0]}.{more}"
+    if word == "unreachable":
+        return word, f"No answer from {host}. " + ("Is it running?" if service.get("local") else "Is there internet?")
+    if "reasoning_effort" in text:
+        return "effort", "This model cannot use tools here."
+    if word == "model" or re.search(r"\btools?\b|function", text, re.I):
+        return "model", "This model cannot use tools, and Monolith needs that."
+    said = " ".join(re.sub(r"^The model server answered \d+: ", "", text).split())[:200]
+    return "model" if re.search(r"answered 40[034]", text) else "other", f"{service['text']} says: {said}"
+
+
+def trial(entry, key):
+    """Ask the model for one small thing, through Monolith's own code: (word, text), both empty when it works."""
+    with tempfile.TemporaryDirectory() as folder:  # nobody else can read it
+        write(Path(folder, "config.json"), json.dumps({"models": {"main": entry}}))
+        write(Path(folder, "keys.json"), json.dumps({entry["base_url"]: key}), 0o600)
+        done = subprocess.run([sys.executable, "-c", TRY, "run", folder, str(ROOT / "monolith/pieces")], stdin=subprocess.DEVNULL,
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    try:
+        word, text = json.loads(done.stdout)
+    except ValueError:
+        word, text = "other", (done.stderr.strip().splitlines() or ["Monolith did not start."])[-1]
+    return word, text.replace(key, "…") if key else text
+
+
+def address(text):
+    """What was typed, as a base address."""
+    text = re.sub(r"(/chat/completions|/models)?/*$", "", text.strip())
+    if text and "://" not in text:
+        text = ("http://" if re.match(r"localhost|[\d.]+(:|/|$)|\[|[\w-]+(\.local)?:\d", text) else "https://") + text
+    return text
+
+
+def at(url):
+    """The service at an address."""
+    return next((row for row in SERVICES if row.get("url") == url), {"name": "other", "text": url.split("/")[2], "url": url})
+
+
+# ---- the questions ----
+
+def clean(key):
+    return re.sub(r"[^!-~]|[\"']", "", key)
+
+
+def connect(service, options, keys, had):
+    """The key and the models of a service: (service, key, rows)."""
+    url = service.get("url", "")
+    while service["name"] == "other" and not url:
+        if url := address(line("Address", "such as https://host/v1")):
+            service = at(url)
+            fold("Address", url)
+    free, hosts = service["name"] == "other", [one for one in SERVICES if one.get("keys")]
+    while True:
+        old, key, word, rows = keys.get(service.get("url"), ""), options.key, "", []
+        if key is None and not service.get("local") and not options.used:
+            where = f"from {service['keys']}" if service.get("keys") else "Enter if there is none" if free else "it stays hidden"
+            key = clean(line("Key", "Enter keeps the old one" if old else f"paste it; {where}", True))
+            if not (key or old or free):
+                tell(f"Copy a key{' from ' + service['keys'] if service.get('keys') else ''}, then paste it here. Esc leaves.")
+                continue
+        key = key or old
+        owner = next((one for one in hosts if one.get("starts") and key.startswith(one["starts"])), None)
+        if service["name"] == "key" or service in hosts and owner not in (None, service):
+            if not owner and options.used:
+                raise Leave("The key does not tell which service it is from. Add --service.", "question")
+            service = owner or hosts[choose("From", [(one["text"], "") for one in hosts])]
+            fold("Service", service["text"])
+        if WIZARD:
+            paint([("...", DIM)])
+        if service.get("model") and not options.model and service["url"] not in had:
+            rows = [{"id": service["model"]}]
+            break
+        try:
+            try:
+                rows = listing(service["url"], key)
+            except (urllib.error.HTTPError, ValueError, KeyError, TypeError) as error:
+                if not free or getattr(error, "code", 404) != 404 or service["url"].endswith("/v1"):
+                    raise
+                rows = listing(service["url"] + "/v1", key)
+                service["url"] += "/v1"
+        except urllib.error.HTTPError as error:  # it has no list, or not for this key; or it does not take the key
+            word, text = meaning(error.code, error.read(2000).decode("utf-8", "replace"))
+            rows = [{"id": service["model"]}] if "model" in service else []
+        except (OSError, ValueError, KeyError, TypeError) as error:
+            word, text = "unreachable", ""
+            if "CERTIFICATE" in str(error):
+                raise Leave(f"The connection to {service['url'].split('/')[2]} is not safe: {error}") from None
+        if word != "key" and word != "unreachable":
+            break
+        text = why(service, word, text)[1]
+        if word == "unreachable" or options.used:
+            raise Leave(text, word)
+        tell(text)
+    if WIZARD and key and not service.get("local"):
+        fold("Key", ("•" if BLOCK != "#" else "*") * 8)
+    return service, key, rows
+
+
+def works(service, key, model, row):
+    """Try one model: (word, sentence, entry); the word is "" when it works."""
+    entry = {"base_url": service["url"], "model": model}
+    if WIZARD:
+        paint([(f"{'Model':<9}", BOLD), (model, ""), ("  trying it" + ", this can take a minute" * bool(service.get("local")), DIM)])
+    said = trial(entry, key)
+    if any(said) and why(service, *said)[0] == "effort":
+        entry["reasoning_effort"] = "none"
+        said = trial(entry, key)
+    word, text = why(service, *said) if any(said) else said
+    if size := service.get("context") or not word and room(service, model, row):
+        entry["context"] = size
+    return word, text, entry
+
+
+def pick(service, key, rows, options, ask_it):
+    """Find a model that works: (entry, sentence about what is still missing)."""
+    rows, tried = usable(service, rows), 0
+    best = [row for pattern in service.get("best", []) for row in rows if re.search(pattern, row["id"])]
+    rows = best + [row for row in rows if row not in best]
+    if options.model:
+        fits = [row for row in rows if row["id"] == options.model] or [row for row in rows if options.model.lower() in row["id"].lower()]
+        if rows and not fits:
+            raise Leave(f"{service['text']} has no model {options.model}. It has: {', '.join(row['id'] for row in rows[:20])}", "model")
+        rows = fits[:1] or [{"id": options.model}]
+    asking = not options.used and len(rows) != 1 and (ask_it or not best)
+    while True:
+        if not rows and options.used or not rows and tried:
+            raise Leave(f"None of the models of {service['text']} works here.", "model")
+        if not rows:
+            row = {"id": line("Model", "its exact name")}
+        else:
+            row = rows[choose("Model", [(one["id"], "") for one in rows], search=True)] if asking else rows[0]
+        if not row["id"]:
+            continue
+        word, text, entry = works(service, key, row["id"], row)
+        if word in ("", "credit", "busy"):
+            fold("Model", row["id"] + ("" if word else " works"))
+            return entry, text
+        if word not in ("model", "effort") or options.model:
+            raise Leave(text, word)
+        tried += 1
+        rows = [one for one in rows if one is not row]
+        if asking:
+            tell(f"{row['id']}: {text}")
+        elif tried > 5:
+            asking = not options.used
+            if options.used:
+                raise Leave(text, word)
+
+
+# ---- what is written ----
+
+def read(path):
+    try:
+        data = json.loads(path.read_text())
+    except FileNotFoundError:
+        return {}
+    except ValueError:
+        data = None
+    if not isinstance(data, dict):
+        raise Leave(f"{short(path)} is damaged. Repair it or move it away, then run setup again.")
+    return data
+
+
+def write(path, text, mode=0o644):
+    """Replace a file in one step; a link stays a link."""
+    path = path.resolve()
+    folder(path.parent)
+    new = path.with_name(f"{path.name}.{os.getpid()}.new")
+    new.unlink(missing_ok=True)
+    with os.fdopen(os.open(new, os.O_WRONLY | os.O_CREAT | os.O_EXCL, mode), "w") as file:
+        file.write(text)
+    os.chmod(new, mode)
+    new.replace(path)
+
+
+made = {}  # what setup has added, for --remove; kept in setup.json
+
+
+def folder(path):
+    for one in [*reversed(path.parents), path]:
+        if not one.exists():
+            one.mkdir(mode=0o700)
+            made.setdefault("folders", []).append(str(one))
+
+
+def note():
+    write(HOME / "setup.json", json.dumps(made, indent=1) + "\n", 0o600)
+
+
+def short(path):
+    return "~/" + str(path.relative_to(USER)) if path.is_relative_to(USER) else str(path)
+
+
+def save(service, entry, key, config, keys):
+    """The model goes into config.json, the key into keys.json, which only the user can read."""
+    models, name = config.setdefault("models", {}), service["name"]
+    name = next((one for one, old in models.items() if isinstance(old, dict) and str(old.get("base_url")).rstrip("/") == entry["base_url"]), name)
+    while name in models and str(models[name].get("base_url")).rstrip("/") != entry["base_url"]:
+        name += "-2"
+    made.setdefault("models", {}).setdefault(name, models.get(name))
+    made.setdefault("model", config.get("model", ""))
+    if key and keys.get(entry["base_url"]) != key:
+        keys[entry["base_url"]] = key
+        made["keys"] = sorted({*made.get("keys", []), entry["base_url"]})
+    old = {part: value for part, value in (models.get(name) or {}).items() if part not in ("context", "reasoning_effort")}
+    models[name] = {**old, **entry}
+    config["model"] = name
+    note()
+    if key:
+        write(HOME / "keys.json", json.dumps(keys, indent=1) + "\n", 0o600)
+    write(HOME / "config.json", json.dumps(config, indent=2) + "\n")
+
+
+def ours(path):
+    with contextlib.suppress(OSError, UnicodeError):
+        return path.read_text().endswith(MARK + "\n")
+    return False
+
+
+def command():
+    """Make `mono`: a file of two lines that starts this folder with this Python."""
+    python, main = getattr(sys, "_base_executable", None) or sys.executable, str(ROOT / "monolith")
+    start = f"SSL_CERT_FILE={shlex.quote(os.environ['SSL_CERT_FILE'])} " if certificates else ""
+    write(COMMAND, f"#!/bin/sh\n[ -x {shlex.quote(python)} ] && {start}exec {shlex.quote(python)} {shlex.quote(main)} \"$@\"; "
+          f"echo {shlex.quote('Python has moved. Run this again: ' + shlex.quote(str(ROOT / 'setup')))} >&2; exit 3  {MARK}\n", 0o755)
+
+
+def profile():
+    """The file that the shell reads at its start, and the line for it."""
+    shell, bin = os.path.basename(os.environ.get("SHELL") or "zsh"), '"$PATH:$HOME/.local/bin"'
+    if shell == "fish":
+        return Path(os.environ.get("XDG_CONFIG_HOME") or USER / ".config") / "fish/config.fish", f"set -gx PATH $PATH $HOME/.local/bin  {MARK}"
+    if shell == "zsh":
+        return Path(os.environ.get("ZDOTDIR") or USER) / ".zshrc", f"export PATH={bin}  {MARK}"
+    if shell == "bash" and sys.platform != "darwin":
+        return USER / ".bashrc", f"export PATH={bin}  {MARK}"
+    names = [".bash_profile", ".bash_login", ".profile"] if shell == "bash" else [".profile"]
+    return next((USER / name for name in names if (USER / name).exists()), USER / names[0]), f"export PATH={bin}  {MARK}"
+
+
+def reach():
+    """See to it that the shell finds `mono`; returns whether this one already does, and the profile that was changed."""
+    if str(COMMAND.parent) in [part.rstrip("/") for part in os.environ.get("PATH", "").split(":")]:
+        return True, None
+    path, text = profile()
+    old = path.read_text(errors="surrogateescape") if path.exists() else None
+    if MARK in (old or ""):
+        return False, None
+    folder(path.parent)
+    gap = "\n" * bool(old and not old.endswith("\n"))
+    made["profile"] = {"path": str(path), "text": gap + text + "\n", "new": old is None}
+    note()
+    with open(path, "a") as file:
+        file.write(gap + text + "\n")
+    return False, path
+
+
+def remove():
+    """Take back exactly what setup.json says."""
+    made.update(read(HOME / "setup.json"))
+    if ours(COMMAND):
+        COMMAND.unlink()
+    if one := made.get("profile"):
+        path = Path(one["path"])
+        old = path.read_text(errors="surrogateescape") if path.exists() else ""
+        if one["text"] in old:
+            with open(path, "w", errors="surrogateescape") as file:
+                file.write(old.replace(one["text"], "", 1))
+            if one["new"] and not path.stat().st_size:
+                path.unlink()
+    if made.get("models"):
+        config = read(HOME / "config.json")
+        for name, before in made["models"].items():
+            config.get("models", {}).pop(name, None)
+            if before:
+                config.setdefault("models", {})[name] = before
+        if config.get("model") in made["models"]:
+            config["model"] = made["model"]
+        if {part: value for part, value in config.items() if value}:
+            write(HOME / "config.json", json.dumps(config, indent=2) + "\n")
+        else:
+            (HOME / "config.json").unlink(missing_ok=True)
+    if made.get("keys"):
+        keys = {url: key for url, key in read(HOME / "keys.json").items() if url not in made["keys"]}
+        write(HOME / "keys.json", json.dumps(keys, indent=1) + "\n", 0o600) if keys else (HOME / "keys.json").unlink(missing_ok=True)
+    (HOME / "setup.json").unlink(missing_ok=True)
+    for one in reversed(made.get("folders", [])):
+        with contextlib.suppress(OSError):
+            os.rmdir(one)
+    print("Removed." + f" Your chats and tools are still in {short(HOME)}." * HOME.exists())
+
+
+# ---- from the first question to the last line ----
+
+def setup(options):
+    made.update(read(HOME / "setup.json"))
+    config, keys, choice = read(HOME / "config.json"), read(HOME / "keys.json"), None
+    if COMMAND.exists() and not ours(COMMAND):
+        raise Leave(f"{short(COMMAND)} is another program. Rename it, then run setup again.")
+    models = config.get("models") or {}
+    now = models.get(config.get("model") or next(iter(models), None))
+    if not options.used:
+        rows = ([{"name": "keep", "text": "Keep " + str(now.get("model"))}] if now else []) + found() + SERVICES
+        choice = rows[choose("Service", [(row["text"], row.get("hint", "")) for row in rows])]
+        if choice["name"] not in ("key", "other"):
+            fold("Service", choice["text"])
+    elif options.url:
+        choice = at(address(options.url))
+    elif options.service == "local":
+        choice = next(iter(found()), None)
+        if not choice:
+            raise Leave("No model server runs on this computer.", "unreachable")
+    elif options.service:
+        choice = next(row for row in SERVICES if row["name"] == options.service)
+    else:
+        choice = next(row for row in SERVICES if row["name"] == "key")  # how it begins may tell the service
+    text, entry = "", now
+    if choice["name"] != "keep":
+        had = {str(one.get("base_url")).rstrip("/") for one in models.values()}
+        entry = None
+        while not entry:
+            service, key, rows = connect(choice, options, keys, had)
+            try:
+                entry, text = pick(service, key, rows, options, service["url"] in had)
+            except Leave as error:  # some services tell only now that a key is wrong
+                if error.word != "key" or options.used:
+                    raise
+                tell(str(error))
+                choice = service
+        save(service, entry, key, config, keys)
+        if entry.get("context") and entry["context"] < 16000:
+            text = f"{service['text']} gives this model only {entry['context']} tokens. Set 32000 or more in its settings, then run setup again."
+    command()
+    here, path = reach()
+    other = shutil.which("mono")
+    here = here and other and os.path.samefile(other, COMMAND)
+    if path:
+        fold("PATH", f"one line added to {short(path)}")
+    if text:
+        tell(text)
+    if other and not os.path.samefile(other, COMMAND):
+        tell(f"Another program is called mono too: {other}")
+    print("\nType  " + ("mono" if here else short(COMMAND)))
+    if path:
+        print("      mono  in new windows")
+    return {"ok": True, "command": str(COMMAND), "model": entry.get("model"), "base_url": entry.get("base_url"), **({"note": text} if text else {})}
+
+
+def certificates_missing():
+    """Python from python.org knows no certificates until a script of it was run; macOS has a file of them."""
+    return (sys.platform == "darwin" and not os.environ.get("SSL_CERT_FILE") and os.path.exists("/etc/ssl/cert.pem")
+            and not ssl.create_default_context().cert_store_stats()["x509_ca"])
+
+
+def main():
+    global certificates
+    if certificates := certificates_missing():
+        os.environ["SSL_CERT_FILE"] = "/etc/ssl/cert.pem"
+    parser = argparse.ArgumentParser(prog="setup", description="Makes the command mono and connects a model. Without options it asks.", allow_abbrev=False)
+    parser.add_argument("--service", choices=["local"] + [row["name"] for row in SERVICES if row.get("keys")], help="local: what runs on this computer")
+    parser.add_argument("--base-url", dest="url", metavar="URL", help="another OpenAI-compatible server")
+    parser.add_argument("--model", metavar="NAME", help="or a part of it; else a good one is chosen")
+    parser.add_argument("--key-stdin", action="store_true", help="read the key from standard input")
+    parser.add_argument("--remove", action="store_true", help="take back what setup has added")
+    options = parser.parse_args()
+    options.used = bool(options.service or options.url or options.model or options.key_stdin)
+    if options.model and not (options.service or options.url or options.key_stdin):
+        parser.error("--model needs --service, --base-url or --key-stdin too")
+    machine, code = options.used or not sys.stdin.isatty(), 0
+    try:
+        options.key = clean(sys.stdin.read()) if options.key_stdin else None
+        if options.remove:
+            return remove()
+        with screen():
+            result = setup(options)
+    except Leave as error:
+        tell(str(error))
+        code, result = CODES.get(error.word, 9), {"ok": False, "error": error.word, "say": str(error)}
+    except KeyboardInterrupt:
+        tell("Nothing was changed.")
+        code, result = 130, {"ok": False, "error": "stopped"}
+    except OSError as error:
+        tell(f"This did not work: {error}")
+        code, result = 9, {"ok": False, "error": "other", "say": str(error)}
+    if machine:
+        print(json.dumps(result))
+    return code
+
+
+if __name__ == "__main__":
+    sys.exit(main())
