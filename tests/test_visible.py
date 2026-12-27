@@ -29,7 +29,7 @@ def screens():
         m._handle = m._function = lambda name: getattr(m, name)
         m.fetch = lambda url: "Download a page."
         m.s["agent"].update({"id": "a", "cwd": "/tmp", "model": "one", "busy": False, "started": time.monotonic(), "percent": 40, "queue": [], "question": None}, **agent)
-        m.loaded["config"] = type("Config", (), {"config": staticmethod(lambda: {"models": {"one": {}, "two": {}}})})
+        m.loaded["config"] = type("Config", (), {"config": staticmethod(lambda: {"models": {"one": {}, "two": {}}}), "shown": staticmethod(lambda models, key: key)})
         m.loaded["programs"] = type("Programs", (), {"programs": staticmethod(lambda: ["node"])})
         m.loaded["save_draft"] = type("Draft", (), {"save_draft": staticmethod(lambda text: None)})
         return m

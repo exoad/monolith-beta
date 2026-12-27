@@ -96,6 +96,33 @@ class Core(unittest.TestCase):
         over.set(), watch.join()
         self.assertEqual(len(seen), 1)
 
+    def test_names_of_models(self):
+        m, names = self.m, self.m.piece("config")
+        for url, model, name in (("https://api.x.ai/v1", "grok-4.7", "xai/grok-4.7"), ("https://openrouter.ai/api/v1", "anthropic/claude-5", "openrouter/anthropic/claude-5"),
+                                 ("https://openrouter.ai/api/v1", "openrouter/auto", "openrouter/auto"), ("https://api.openai.com/v1", "gpt-6-sol", "openai/gpt-6-sol"),
+                                 ("https://api.anthropic.com/v1", "claude-5", "anthropic/claude-5"), ("http://127.0.0.1:11434/v1", "qwen4:35b", "ollama/qwen4:35b"),
+                                 ("http://localhost:1234/v1", "qwen/qwen4", "lmstudio/qwen/qwen4"), ("http://127.0.0.1:8080/v1", "/models/a b/Qwen4-Q4.gguf", "llama.cpp/Qwen4-Q4"),
+                                 ("http://[::1]:8000/v1", "Qwen/Qwen4", "vllm/Qwen/Qwen4"), ("http://localhost:9/v1", "C:\\models\\q.GGUF", "local/q"),
+                                 ("http://Box.lan.example:8080/v1", "qwen4", "box/qwen4"), ("http://203.0.113.7:8080/v1", "qwen4", "203.0.113.7/qwen4"), ("", "x", ""), ("http://a/v1", "", "")):
+            self.assertEqual(names.called({"base_url": url, "model": model}), name)
+        entry = lambda host, model, **more: {"base_url": f"https://{host}.example/v1", "model": model, **more}
+        old = {"model": "other", "models": {"other": entry("one", "a"), "main": entry("two", "b"), "warm": entry("one", "a", temperature=1), "x": entry("one", "c")}}
+        self.home.mkdir(exist_ok=True)
+        path = self.home / "config.json"
+        path.write_text(json.dumps(old))
+        agent = m.new_agent()
+        self.assertEqual((agent["model"], [row[0] for row in m.piece("user")._models()]), ("one/a", ["one/a", "one/c", "two/b", "warm"]))
+        self.assertEqual(json.loads(path.read_text()), old)
+        m.config({"yes": "chat"})
+        self.assertEqual(json.loads(path.read_text()), {**old, "yes": "chat"})
+        for said, name in (("main", "two/b"), ("one/c", "one/c"), ("warm", "warm"), ("one/a", "one/a")):
+            m.set_model(said)
+            self.assertEqual((agent["model"], json.loads(path.read_text())["model"], json.loads(path.read_text())["models"]), (name, name, old["models"]))
+        m.set_model("warm")
+        self.assertEqual(m.piece("model").settings(agent)[0], old["models"]["warm"])
+        with self.assertRaisesRegex(Exception, "There are: one/a, two/b, warm, one/c"):
+            m.piece("model").settings({"model": "gone"})
+
     def test_walk_every_piece(self):
         m = self.m
         self.assertEqual({r["name"] for r in m.pieces()}, set(m.s["base"]))
@@ -435,12 +462,12 @@ class Core(unittest.TestCase):
                              py("m.config({'models': None})"), py("m.config({'models': {'f': None}})"), py("m.config({'model': ''})"), "ok")
         self.assertEqual([t["ok"] for t in tries], [False] * 4)
         now = self.m.config()
-        self.assertEqual((now["model"], list(now["models"])), ("f", ["f"]))
+        self.assertEqual((now["model"], list(now["models"])), ("local/f", ["f"]))
         _, tries = self.play(py("m.config({'models': {'b': {'base_url': 'http://b/v1', 'model': 'b'}}, 'patience': 9})"), py("m.config({'models': {}})"),
                              py("m.set_model('b')"), "ok")
         self.assertEqual([t["ok"] for t in tries], [True] * 3)
         now = self.m.config()
-        self.assertEqual((now["model"], sorted(now["models"]), now["patience"]), ("b", ["b", "f"], 9))
+        self.assertEqual((now["model"], sorted(now["models"]), now["patience"]), ("b/b", ["b", "f"], 9))
         self.assertEqual(json.loads((self.home / "config.json.last").read_text())["model"], "f")
         self.assertEqual(set(old["models"]), {"f"})
 
@@ -531,7 +558,7 @@ class Core(unittest.TestCase):
         self.play("x")
         good = self.m.config()
         for models, model, words in [({"a": {"model": "f"}}, "a", 'no "base_url"'), (["a"], "a", "must look like"),
-                                     (good["models"], "nope", "There are: f"),
+                                     (good["models"], "nope", "There are: local/f"),
                                      ({"a": {**good["models"]["f"], "context": "128k"}}, "a", "must be a number")]:
             (self.home / "config.json").write_text(json.dumps({"model": model, "models": models}))
             done = self.mono("run", "go")

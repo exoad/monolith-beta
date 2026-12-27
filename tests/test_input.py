@@ -9,7 +9,7 @@ import unittest
 import unittest.mock
 
 PIECES = pathlib.Path(__file__).resolve().parents[1] / "monolith" / "pieces"
-MINE = "theme term keys draw composer menu status scroll frame selfdraw copy cells wrap splash user highlight tail entry guard quit".split()
+MINE = "theme term keys draw composer menu status scroll frame selfdraw copy cells wrap splash config user highlight tail entry guard quit".split()
 
 
 class Fake:
@@ -675,6 +675,13 @@ class Commands(unittest.TestCase):
             g = m.draw("grid", 20, 1)
             m.draw("put", g, 0, 0, "running", "shimmer warn")
             self.assertEqual({c[1] for c in g[0][:7]}, {"shimmer warn"})
+
+    def test_a_long_name_of_a_model_is_cut_in_its_middle(self):
+        m = Fake()
+        m.s["agent"]["model"] = "openrouter/anthropic/claude-sonnet-5"
+        for w in (100, 60, 40, 30, 24):
+            foot = m.screen(w, 12)[-1]
+            self.assertRegex(foot, r"─ openr.*(net-5|t-5|-5) " if w < 60 else r"─ openrouter/anthropic/claude-sonnet-5 · /tmp ─")
 
     def test_a_name_alone_calls_it(self):
         m = Fake()

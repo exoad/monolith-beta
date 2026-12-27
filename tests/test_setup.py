@@ -253,12 +253,12 @@ class Setup(unittest.TestCase):
         self.assertIn("█ 1 Beta key  invite only", run.screen.text())
         self.assertFalse(run.screen.caret)
         run.type("\r").until("your invite").type(XAI + "\r")
-        self.assertEqual(run.ended(), "Service  Beta key\nKey      ••••••••\nModel    grok-4.7 works\nPATH     one line added to ~/.zshrc\n\n"
+        self.assertEqual(run.ended(), "Service  Beta key\nKey      ••••••••\nModel    local/grok-4.7 works\nPATH     one line added to ~/.zshrc\n\n"
                                       "Type  ~/.local/bin/mono\n      mono  in new windows")
         self.assertNotIn(XAI.encode(), run.seen)
         self.assertEqual(self.keys(), {service.url: XAI})
         self.assertEqual((self.store / "keys.json").stat().st_mode & 0o777, 0o600)
-        self.assertEqual(self.config()["models"], {"xai": {"base_url": service.url, "model": "grok-4.7", "context": 128000}})
+        self.assertEqual(self.config()["models"], {"local/grok-4.7": {"base_url": service.url, "model": "grok-4.7", "context": 128000}})
         self.assertNotIn(("GET", "/v1/models"), service.asked)
         for words in (["/bin/zsh", "-ic", "mono run 'say ok'"], ["/bin/bash", "-c", ". ~/.zshrc; mono run 'say ok'"]):  # a new window
             done = subprocess.run(words, capture_output=True, text=True, env=self.env, cwd=self.home, stdin=subprocess.DEVNULL,
@@ -290,15 +290,15 @@ class Setup(unittest.TestCase):
     def test_a_key_that_is_recognized(self):
         self.service("openrouter/auto", "openrouter/auto-code", name="openrouter", listing="open"), self.service("grok-4.7", listing="denied")
         run = self.first().type("2").until("it stays hidden").type(ROUTER + "\r")
-        self.assertIn("Service  OpenRouter\nKey      ••••••••\nModel    openrouter/auto-code works", run.ended())
-        self.assertEqual(self.config()["model"], "openrouter")
+        self.assertIn("Service  OpenRouter\nKey      ••••••••\nModel    local/openrouter/auto-code works", run.ended())
+        self.assertEqual(self.config()["model"], "local/openrouter/auto-code")
         run = self.terminal().until("Keep").type("3").until("it stays hidden").type(XAI + "\r")
-        self.assertIn("Service  Beta key\nKey      ••••••••\nModel    grok-4.7 works", run.ended())
+        self.assertIn("Service  Beta key\nKey      ••••••••\nModel    local/grok-4.7 works", run.ended())
 
     def test_a_key_from_nobody_knows_where(self):
         self.service("gpt-6-luna", "gpt-6.2-sol", "gpt-6.1-sol", name="openai")
         run = self.first().type("2").until("it stays hidden").type(PLAIN + "\r").until("From").type("3")
-        self.assertIn("Model    gpt-6.2-sol works", run.ended())
+        self.assertIn("Model    local/gpt-6.2-sol works", run.ended())
 
     def test_wrong_key_then_the_right_one(self):
         for name, start in (("xai", "1"), ("openai", "4")):  # one tells it when the model is asked, one with the list
@@ -322,9 +322,9 @@ class Setup(unittest.TestCase):
         run = self.first()
         self.assertIn("█ 1 Ollama  on this computer\n  2 Beta key", run.screen.text())
         said = run.type("\r").ended()
-        self.assertIn("Model    qwen3:8b works", said)
+        self.assertIn("Model    local/qwen3:8b works", said)
         self.assertIn("Ollama gives this model only 4096 tokens.", said)
-        self.assertEqual(self.config()["models"]["ollama"], {"base_url": here.url, "model": "qwen3:8b", "context": 4096})
+        self.assertEqual(self.config()["models"]["local/qwen3:8b"], {"base_url": here.url, "model": "qwen3:8b", "context": 4096})
         self.assertFalse((self.store / "keys.json").exists())
 
     def test_a_long_list(self):
@@ -333,27 +333,27 @@ class Setup(unittest.TestCase):
         self.assertEqual(len(re.findall("model-", run.screen.text())), 8)
         run.type("\x1b[A").until("31/31").type("zz").until("nothing matches").type("\x7f\x7fnotool\r").until("cannot use tools")
         run.type("-17").until("█ model-17").type("\r")
-        self.assertIn("Model    model-17 works", run.ended())
+        self.assertIn("Model    local/model-17 works", run.ended())
         self.assertTrue(all(len(row) < 40 for row in run.screen.text().splitlines()))
 
     def test_another_address(self):
         service = self.service("m-1", name="none", keys=None)
         run = self.first().type("6").until("https://host").type(service.url[7:-3] + "\r").until("if there is none").type("\r")
         self.assertIn("m-1 works", run.ended())
-        self.assertEqual(self.config()["models"]["other"]["base_url"], service.url)
+        self.assertEqual([one["base_url"] for one in self.config()["models"].values()], [service.url])
 
     def test_the_second_time(self):
         self.service("gpt-6.2-sol", "gpt-6-luna", "gpt-5", name="openai")
         self.first().type("4").until("openai.com").type(PLAIN + "\r").ended()
         before = self.files()
-        run = self.terminal(PATH=f"/usr/bin:/bin:{self.home}/.local/bin").until("█ 1 Keep gpt-6.2-sol")
-        self.assertEqual(run.type("\r").ended(), "Service  Keep gpt-6.2-sol\n\nType  mono")
+        run = self.terminal(PATH=f"/usr/bin:/bin:{self.home}/.local/bin").until("█ 1 Keep local/gpt-6.2-sol")
+        self.assertEqual(run.type("\r").ended(), "Service  Keep local/gpt-6.2-sol\n\nType  mono")
         self.assertEqual(self.files(), before)
         run = self.terminal().until("Keep").type("5").until("Enter keeps the old one").type("\r").until("type to search").type("luna\r")
         self.assertIn("gpt-6-luna works", run.ended())
-        same = lambda files: {name: text for name, text in files.items() if "config" not in name}
+        same = lambda files: {name: text for name, text in files.items() if "config" not in name and "setup.json" not in name}
         self.assertEqual(same(self.files()), same(before))
-        self.assertEqual(self.config()["models"], {"openai": {"base_url": self.urls["openai"], "model": "gpt-6-luna"}})
+        self.assertEqual(self.config(), {"model": "local/gpt-6-luna", "models": {f"local/{name}": {"base_url": self.urls["openai"], "model": name} for name in ("gpt-6.2-sol", "gpt-6-luna")}})
 
     def test_a_simple_terminal(self):
         self.service("grok-4.7")
@@ -369,12 +369,12 @@ class Setup(unittest.TestCase):
     def test_options(self):
         self.service("gpt-6.2-sol", "gpt-6-luna", name="openai")
         said, last = self.run_it("--service", "openai", "--key-stdin", text=f" {PLAIN}\r\n\n")
-        self.assertEqual(last, {"ok": True, "command": str(self.home / ".local/bin/mono"), "model": "gpt-6.2-sol", "base_url": self.urls["openai"]})
+        self.assertEqual(last, {"ok": True, "command": str(self.home / ".local/bin/mono"), "model": "local/gpt-6.2-sol", "base_url": self.urls["openai"]})
         self.assertNotIn(PLAIN, said)
         self.service("grok-4.7", listing="denied")
-        self.assertEqual(self.run_it("--key-stdin", text=XAI)[1]["model"], "grok-4.7")  # the key tells where it is from
+        self.assertEqual(self.run_it("--key-stdin", text=XAI)[1]["model"], "local/grok-4.7")  # the key tells where it is from
         self.assertIn("Add --service", self.run_it("--key-stdin", text=PLAIN, code=8)[1]["say"])
-        self.assertEqual(self.run_it("--service", "openai", "--model", "luna")[1]["model"], "gpt-6-luna")  # with the key from before
+        self.assertEqual(self.run_it("--service", "openai", "--model", "local/gpt-6-luna")[1]["model"], "local/gpt-6-luna")  # with the key from before
         self.assertIn("gpt-6.2-sol, gpt-6-luna", self.run_it("--service", "openai", "--model", "claude", code=6)[1]["say"])
 
     def test_what_goes_wrong(self):
@@ -402,7 +402,7 @@ class Setup(unittest.TestCase):
     def test_effort(self):
         self.service("gpt-6-sol-effort", name="openai")
         self.run_it("--service", "openai", "--key-stdin", text=PLAIN)
-        self.assertEqual(self.config()["models"]["openai"]["reasoning_effort"], "none")
+        self.assertEqual(self.config()["models"]["local/gpt-6-sol-effort"]["reasoning_effort"], "none")
 
     # ---- what is written ----
 
@@ -414,12 +414,22 @@ class Setup(unittest.TestCase):
         (self.home / ".zshrc").write_text("alias a=b")  # no line end
         self.service("gpt-6-sol", name="openai")
         self.run_it("--service", "openai", "--key-stdin", text=PLAIN)
-        self.assertEqual(self.config(), {**old, "model": "openai-2", "models": {**old["models"], "openai-2": {"base_url": self.urls["openai"], "model": "gpt-6-sol"}}})
+        self.assertEqual(self.config(), {**old, "model": "local/gpt-6-sol", "models": {**old["models"], "local/gpt-6-sol": {"base_url": self.urls["openai"], "model": "gpt-6-sol"}}})
         self.assertRegex((self.home / ".zshrc").read_text(), f"^alias a=b\nexport PATH=.*{MARK}\n$")
         self.run_it("--service", "openai")
         self.assertEqual(self.remove(), "Removed. Your chats and tools are still in ~/.monolith.\n")
         self.assertEqual({name: text if "json" not in name else json.loads(text) for name, text in self.files().items()},
                          {".zshrc": "alias a=b", ".monolith/config.json": old})
+
+    def test_a_model_that_is_there_is_updated_in_its_place(self):
+        self.store.mkdir()
+        self.service("gpt-6-sol", name="openai")
+        old = {"model": "big", "models": {"big": {"base_url": "https://b.example/v1", "model": "b"}, "other": {"base_url": self.urls["openai"], "model": "gpt-6-sol", "temperature": 0.2}}}
+        (self.store / "config.json").write_text(json.dumps(old))
+        self.run_it("--service", "openai", "--key-stdin", text=PLAIN)
+        self.assertEqual(self.config(), {**old, "model": "local/gpt-6-sol"})
+        self.remove()
+        self.assertEqual(self.config(), old)
 
     def test_remove_leaves_nothing(self):
         self.service("grok-4.7")

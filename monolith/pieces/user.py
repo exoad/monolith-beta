@@ -126,7 +126,11 @@ def _work(me, chat, code):
 # ---- what can be picked ----
 
 def _models():
-    return [(name, "In use." * (name == m.s["agent"].get("model")), name, name) for name in m.config()["models"]]
+    models = m.config()["models"]
+    names = [m.piece("config").shown(models, key) for key in models]
+    makers = [name.partition("/")[0] for name in names]
+    names.sort(key=lambda name: makers.index(name.partition("/")[0]))  # what is of one provider stands together
+    return [(name, "In use." * (name == m.s["agent"].get("model")), name, name) for name in names]
 
 
 def _ways():

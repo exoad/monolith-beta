@@ -110,10 +110,12 @@ In the chat: `/help`, `/undo`, `/quit`, and every tool your Mono made, such as
 By hand, in `~/.monolith/config.json`:
 
 ```json
-{"models": {"main": {
+{"models": {"llama.cpp/qwen4": {
   "base_url": "http://127.0.0.1:8080/v1",
-  "model": "MODEL ID"}}}
+  "model": "qwen4"}}}
 ```
+
+A name is `<provider>/<model>`; an older one, such as `main`, still works.
 
 For a model:
 

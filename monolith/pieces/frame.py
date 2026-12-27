@@ -294,7 +294,9 @@ def box(ui, g, agent, x, y, w, lines):
         put(x + w - 4 - m.draw("width", right), foot, " " + right + " ", "soft")
     room = w - 6 - (m.draw("width", right) + 3 if right else 0)
     if room > 4:
-        put(x + 2, foot, " " + (left if m.draw("width", left) <= room else left[:room - 1] + "…") + " ", "soft")
+        name = left.partition(" · ")[0]  # too narrow: first the folder is cut, then the middle of the name of the model
+        left = left if m.draw("width", left) <= room else left[:room - 1] + "…" if len(name) < room else m.piece("entry").middle(name, room)
+        put(x + 2, foot, " " + left + " ", "soft")
     note, style, act = facts(ui, agent)
     if note:
         note = note[:w - 8]

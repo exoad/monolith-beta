@@ -29,11 +29,13 @@ def settings(agent):
     name, models = agent["model"] or config["model"], config["models"]
     if not isinstance(models, dict) or not all(isinstance(entry, dict) for entry in models.values()):
         raise fail(f'"models" in {path} must look like {{"NAME": {{"base_url": ..., "model": ...}}}}.')
-    if name and models and name not in models:
-        raise fail(f"There is no model {name!r} in {path}. There are: {', '.join(models)}.")
-    if name not in models:
+    names = m.piece("config")
+    key = names.named(models, name)
+    if name and models and not key:
+        raise fail(f"There is no model {name!r} in {path}. There are: {', '.join(names.shown(models, one) for one in models)}.")
+    if not key:
         raise fail(f"No model is set up. Run this in a terminal: {m.s['shipped'].parents[1] / 'setup'}")
-    entry = models[name]
+    entry = models[key]
     for part in ("base_url", "model"):
         if not entry.get(part):
             raise fail(f'The model "{name}" in config.json has no "{part}".')
