@@ -33,6 +33,7 @@ cmd /c "cd /d %USERPROFILE% && git clone https://github.com/exoad/monolith-beta 
   administrator rights, passwords, erasing disks, throwing away unsaved work
   in git, and deleting or overwriting files elsewhere. What a script does inside is not seen;
   databases, containers, most cloud tools, uninstalling and publishing are not asked about.
+- For a first try use a spare folder. To be safe, use a VM.
 - Answers can be wrong. Linux desktops are hardly tried.
 
 ## Build your own

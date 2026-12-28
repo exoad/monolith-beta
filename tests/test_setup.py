@@ -598,6 +598,7 @@ class Setup(unittest.TestCase):
         rows = [row for row in text.splitlines() if row[:1] in "┌│└" and row]
         self.assertEqual({len(row) for row in rows}, {40})
         self.assertLessEqual(len(text[text.index("setup complete"):].splitlines()), 24)
+        self.assertLess(text.index("\n  try:  use the Nord colors\n"), text.index("Do you want to launch"))
         pieces = [path.read_text() for path in (ROOT / "monolith/pieces").glob("*.py")]
         self.assertRegex(text, rf"Serving size +{len(pieces)} pieces │")
         tools = [tool["function"]["name"] for tool in boot(self.home / "other").offer({})]
@@ -683,6 +684,8 @@ class Setup(unittest.TestCase):
         self.assertNotIn("setup complete", said)
         self.assertIn("has no credit left. Add some", said)
         self.assertIn("set up, but the model does not answer yet\n  When what is missing above is there, it works", said)
+        self.assertIn("Nutrition Facts", said)  # the label, without the row that asks the model
+        self.assertNotIn("try:  ", said)
         run.type("n").ended()
         self.assertEqual(self.config()["model"], "xai/grok-4.7")
 

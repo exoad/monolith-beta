@@ -1184,7 +1184,7 @@ def label(rows, small):
     bar, rule = [(thick * wide, "")], [(thin * wide, DIM)]
     out = [[("Nutrition Facts", BOLD)], [("1 serving per human", "")], row(*size, BOLD), bar, [("Amount per serving", BOLD)], row(*tools, BOLD)] + [rule] * (not low)
     out += [row("MCP, plugins, skills", mcp[1] + plugins[1] + skills[1])] if low else [row(*mcp), row(*plugins), row(*skills)]
-    out += [rule, row(*sandbox, BOLD)] + [rule] * (not low) + [row(*telemetry, BOLD), bar]
+    out += [rule] * (not low) + [row(*sandbox, BOLD)] + [rule] * (not low) + [row(*telemetry, BOLD), bar]
     first, *more_ = textwrap.wrap("Contains: " + small, wide, break_on_hyphens=False)
     out += [[("Contains:", YELLOW + BOLD), (first[9:], "")], *[[(text, "")] for text in more_]]
     if not framed:
@@ -1214,6 +1214,8 @@ def finish(options, entry, name, here, path, missing="", hidden=False):
         made["facts"] = told
         note()
         keep(*label(*now))
+        if not missing:
+            keep([level(1), ("try:  ", DIM), ("use the Nord colors", CYAN)])
     try:
         options.launch = agree("Do you want to launch your monolith now?", True)
     except Back:
