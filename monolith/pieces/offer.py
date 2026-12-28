@@ -40,8 +40,7 @@ def offer(agent):
                "It can be called directly from then on, now and in later chats.",
                {"name": text, "note": {"type": "string", "description": "a few words for the user: what is new in this version"}},
                ["name", "note"]),
-        schema("python", "Run Python, in a persistent namespace; shows what is printed and the last "
-               "expression. sh(command), read, write, replace, http and your tools are there by name.",
+        schema("python", "Run Python, in a persistent namespace; shows what is printed and the last expression.",
                {"code": text, "note": {"type": "string", "description": "a few words for the user: what this is for"}},
                ["code", "note"]),
         *[made(name) for name in m.s["tools"]]]

@@ -314,6 +314,6 @@ def entry(one, width, before=(), place=None):
                 whole = [*whole[:most - 1], [[f"{len(whole) - most + 1} more", "side"]]]
             return rows + [line([*before, [JOINT if w is whole[-1] else SIDE, state]], w, act) for w in whole]
     words = middle(m.short(words), max(4, room - 2))
-    end = [line([*before, [JOINT, state]], m.piece("mention").tint(words, tone) if words else [["None", "soft"]], act)]
+    end = [line([*before, [JOINT, state]], m.piece("mention").tint(words, tone), act)] * bool(words)  # what gives nothing shows nothing
     rows += window + (ease(end, one, tone) if one.get("live") else end)
     return rows + (block([code, whole], out, pad) if out in is_open else [])

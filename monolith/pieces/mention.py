@@ -48,6 +48,8 @@ def worked(it, result, text):
     if re.fullmatch(r"\d+ items?", result):  # a long list or dict in one line: opened, it is there whole
         return result
     value = (lines(text) or ["" if re.fullmatch(r"done|version \d+", result) else result])[0]
+    if value == "None":  # printed: that says nothing either
+        return ""
     if re.fullmatch(r"(?:(?:~|\.{0,2})?/[^\n]*|[^\s/]+(?:/[^\s/]+)+)\.\w{1,5}", value):
         return os.path.basename(value)  # a path: the name of the file says it
     return re.sub(r"^(\w+ is live);.*", r"\1", value)  # the rest is for the model

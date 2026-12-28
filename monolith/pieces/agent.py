@@ -19,7 +19,10 @@ def agent(task, new=False):
     if parent and parent is m.s.get("user") and single and not new:
         children = [m.s["agent"]]  # the user's agent is the chat: it goes on, and its work stands there
     else:
-        children = [m.new_agent(show=False) for _ in tasks]
+        deep = (parent or {}).get("deep", 0) + 1
+        if deep > 5:  # such as a tool that starts agents, which see that tool and call it
+            raise m.piece("model").fail("Five agents stand above this one already. Do the task here, without another agent.")
+        children = [{**m.new_agent(show=False), "deep": deep} for _ in tasks]
         for child in children if parent else ():
             child["model"] = (m.s["agent"] if parent is m.s.get("user") else parent)["model"]
             parent["children"].append(child)

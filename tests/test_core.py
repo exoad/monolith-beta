@@ -123,6 +123,20 @@ class Core(unittest.TestCase):
         with self.assertRaisesRegex(Exception, "There are: one/a, two/b, warm, one/c"):
             m.piece("model").settings({"model": "gone"})
 
+    def test_the_agent_sees_all_pieces_and_every_earlier_chat(self):
+        self.play("there you are", text="where is the\nblue invoice")
+        agent, tries = self.play(py("m.pieces()"), py("print(m.sessions())"), py("[r['id'] for r in m.sessions() if 'there you ' + 'are' in m.sessions(r['id']) and 'there you ' + 'are' in read(r['path'])]"), "ok")
+        told = [message["content"] for message in agent["messages"] if message["role"] == "tool"]
+        self.assertEqual([line.split(": ")[0] for line in told[0].split("\n")], sorted(self.m.s["source"]))
+        self.assertIn("m.sessions()", self.m.prompt(agent))
+        mine, old = self.m.sessions()
+        self.assertEqual(told[1:], [f"{agent['id']}: go\n{old['id']}: where is the blue invoice", repr([old["id"]])])
+        self.play(py("write('chat.md', m.sessions(m.sessions()[0]['id']))"), "ok", text="save this chat", agent=agent)
+        saved = Path("chat.md").read_text()
+        self.assertTrue(saved.startswith("User: go\n\nm.pieces()\n-> ") and saved.endswith("\n\nok\n\nUser: save this chat"), saved)
+        self.assertEqual((self.m.sessions(old["id"]), self.m.s["agent"]), ("User: where is the\nblue invoice\n\nthere you are", agent))
+        self.assertEqual(json.loads(json.dumps(self.m.pieces()))[0]["name"], "act")
+
     def test_walk_every_piece(self):
         m = self.m
         self.assertEqual({r["name"] for r in m.pieces()}, set(m.s["base"]))

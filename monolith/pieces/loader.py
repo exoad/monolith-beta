@@ -22,6 +22,13 @@ class Piece:
             raise AttributeError(f"piece {self.name} has no {attr}") from None
 
 
+class Rows(list):
+    """A list of dicts that prints as one short line for each: its first two values."""
+
+    def __repr__(self):
+        return "\n".join(" ".join(": ".join(map(str, [*row.values()][:2])).split())[:120] for row in self) or "[]"
+
+
 class Live(dict):
     """{name: the names inside that piece}. A shipped piece runs when it is first asked for: what is not used costs nothing.
     No lock: the audit hook may be the first to ask."""
@@ -89,7 +96,7 @@ class Monolith:
 
     def pieces(self):
         """Every piece: name, doc, changed, made_by_agent, version."""
-        out = []
+        out = Rows()
         for name in sorted(self.s["source"]):
             docs = [self._function(name).__doc__, self.s["live"][name].get("__doc__")]
             doc = next(filter(None, docs if self.is_tool(name) else docs[::-1]), "").strip()

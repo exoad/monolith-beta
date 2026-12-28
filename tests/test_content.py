@@ -101,8 +101,9 @@ class Content(unittest.TestCase):
         return [x.rstrip() for x in flat(m.transcript(width))]
 
     def test_a_call_and_what_came_out(self):
-        m = self.chat(ran(0, 'sh("ls")', "", seconds=0.4), ran(1, 'print(read("a.txt"))', "a\nb\nc", seconds=23))
-        self.assertEqual(self.texts(m), ['  sh("ls")', "  └ None", "", '  read("a.txt")  23.0s', "  └ 3 lines"])
+        m = self.chat(ran(0, 'sh("open a.html")', "", seconds=0.4), ran(1, 'print(read("a.txt"))', "a\nb\nc", seconds=23), ran(2, "print(f())", "None"))
+        self.assertEqual(self.texts(m)[-1], "  f()  1.0s")
+        self.assertEqual(self.texts(m)[:-2], ['  sh("open a.html")', "", '  read("a.txt")  23.0s', "  └ 3 lines"])
         self.assertEqual({r["bg"] for r in m.transcript(72)}, {None})
 
     def test_mentions_are_data(self):
@@ -279,7 +280,7 @@ class Content(unittest.TestCase):
                           {"kind": "text", "text": "2 lines", "done": True}, dict(DONE)])
         m = self.chat(spawned(0, "count", inner))
         self.assertEqual(self.texts(m), ['  spawn("count")  9.0s', '  │ read("a")  1.0s', "  │ └ 2 lines", '  │ spawn("deeper")  9.0s', '  │ │ sh("ls")  1.0s',
-                                         "  │ │ └ x", "  │ └ None", "  └ 2 lines"])
+                                         "  │ │ └ x", "  └ 2 lines"])
 
     def test_a_child_with_many_calls_shows_the_last_three(self):
         inner = [ran(i, f'read("{i}")', "a\nb") for i in range(9)]
@@ -356,7 +357,7 @@ class Content(unittest.TestCase):
             m = self.chat(dict(it), busy=True)
             self.assertEqual(joints(m), ["", want])
             before = self.texts(m)
-        m.s["agent"]["items"][0].update(running=False, ok=True, result="done")  # it ends: only words and colors change
+        m.s["agent"]["items"][0].update(running=False, ok=True, result="x")  # it ends: only words and colors change
         self.assertEqual(len(before), len(self.texts(m)))
         self.assertTrue(joints(m)[1].startswith("mix:warn:border:"))
         m.s["ui"]["windows"][2, -1]["ended"] -= 1
@@ -710,7 +711,7 @@ class Content(unittest.TestCase):
             self.assertEqual(self.texts(m)[1:3], ["  └ 40 lines", "    line 0"])
             m.act(was[at]["act"])
             self.assertEqual(m.transcript(72), was)
-        for it, count in ((attempt(0, "report", "", "7", output="7"), 0), (attempt(0, "report", "", "done", output=""), 0), (attempt(0, "report", "", "no", False), 0),
+        for it, count in ((attempt(0, "report", "", "7", output="7"), 0), (attempt(0, "report", "", "done", output=""), -1), (attempt(0, "report", "", "no", False), 0),
                           (attempt(0, "report", "", "2 items", output="['" + "a" * 50 + "', 'b']"), 0), (ran(0, 'sh("ls")', "a\nb\nc\nd"), 0), (ran(0, 'report("x")', "a\nb\nc\nd"), 3)):
             m = self.chat(it)
             m.s["tools"] = ["report"]
