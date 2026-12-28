@@ -7,5 +7,5 @@ def copy(text=None) -> None:
     text = text or next((x["text"].strip() for x in reversed(m.s["agent"]["items"]) if x["kind"] == "text"), None)
     if text is None:
         raise m.piece("model").fail("There is no answer to copy yet.")
-    m.clipboard(str(text))
-    m.s["ui"]["say"] = "Copied.", time.monotonic() + 1.5
+    said = m.clipboard(str(text))
+    m.s["ui"]["say"] = said or "Copied.", time.monotonic() + (6 if said else 1.5)

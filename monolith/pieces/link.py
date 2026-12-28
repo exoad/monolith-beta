@@ -48,12 +48,14 @@ def show(path):
     path, opener = os.path.realpath(path), windows or shutil.which("open" if mac else "xdg-open")
     safe = path.rpartition(".")[2].lower() in SAFE and (windows or not os.access(path, os.X_OK))
     here = opener and not (env.get("SSH_CONNECTION") or env.get("SSH_TTY")) and (mac or windows or env.get("DISPLAY") or env.get("WAYLAND_DISPLAY"))
-    say = ("Opening " if safe else "Opening the folder of ") + os.path.basename(path) if here else "It cannot be opened from here. Its path is copied."
-    if (m.s["ui"].get("say") or [""])[0] == say:
+    say = ("Opening " if safe else "Opening the folder of ") + os.path.basename(path) if here else "It cannot be opened from here. Its path "
+    last = (m.s["ui"].get("say") or [""])[0]
+    if last == say or not here and last.startswith(say):
         return  # the second half of a double click
-    m.s["ui"]["say"] = say, time.monotonic() + 2
     if not here:
-        return m.clipboard(path)
+        m.s["ui"]["say"] = say + ("was sent to the terminal." if m.clipboard(path) else "is copied."), time.monotonic() + 4
+        return
+    m.s["ui"]["say"] = say, time.monotonic() + 2
     if windows:
         return os.startfile(path if safe else os.path.dirname(path))
     what = [path] if safe else ["-R", path] if mac else [os.path.dirname(path)]

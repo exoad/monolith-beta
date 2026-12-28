@@ -4,7 +4,8 @@
 <p align="center">What the model outputs IS the harness.</p>
 <p align="center">We don't make features. We take them away. Your agent adds them.</p>
 <p align="center"><sub>Starts at about 370 KB · 73 pieces · 0 dependencies</sub></p>
-<p align="center"><img src="docs/demo.gif" width="720" alt="One Mono changes, then many others, each different"></p>
+<p align="center"><img src="docs/demo.gif" width="800" alt="Asked in the chat, Mono puts an outline of the code beside it, turns to the Nord colors and shows the errors from rust-analyzer"></p>
+<p align="center"><sub>Demo. The model's replies are scripted, the rest is Mono running.</sub></p>
 
 
 ## Start

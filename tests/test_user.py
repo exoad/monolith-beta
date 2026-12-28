@@ -148,7 +148,7 @@ class User(unittest.TestCase):
     def test_it_is_saved_with_the_chat(self):
         m = self.ready(py("import time; time.sleep(0.5)"), "ok")
         self.type("/x = 1\r")
-        self.assertEqual(m.sessions()[0]["title"], "/x = 1")
+        self.assertEqual(next(row["title"] for row in m.sessions() if row["id"] == self.agent["id"]), "/x = 1")
         self.type(f"/import os, time\n{GO}\n'late'\r".replace("\n", "\x1b[13;2u"), False)  # still runs when what follows it is written
         self.until(lambda: (self.agent["items"] or [{}])[-1].get("running"))
         self.type("go\r", False)

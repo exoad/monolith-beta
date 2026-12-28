@@ -947,6 +947,36 @@ class Core(unittest.TestCase):
             self.assertEqual(own.table(), [(os.getpgid(0), "me")])
         self.m.s["groups"] = {}
 
+        x11, wayland, ssh, cannot = {"DISPLAY": ":0"}, {"DISPLAY": ":0", "WAYLAND_DISPLAY": "w"}, {"SSH_TTY": "t", "DISPLAY": "x:10"}, "It cannot be opened from here. Its path "
+        for env, works, size, want in (  # what the screen says after a copy
+                (x11, "xclip", 1, "Copied."), (x11, "xclip", 70000, "Copied."), (wayland, "wl-copy", 1, "Copied."), (ssh, "xclip", 1, "Copied."),
+                (x11, "", 1, "Sent to the terminal. Not on the clipboard? Install xclip."),
+                (wayland, "", 1, "Sent to the terminal. Not on the clipboard? Install wl-clipboard."),
+                (ssh, "", 1, "Sent to the terminal."), ({}, "", 1, "Sent to the terminal."),  # no screen: neither would help
+                (x11, "", 70000, "Not copied: too long for the terminal. Install xclip."),
+                (wayland, "", 70000, "Not copied: too long for the terminal. Install wl-clipboard."),
+                (ssh, "", 70000, "Not copied: too long for the terminal.")):
+            def only(argv, **_):
+                if argv[0] != works:
+                    raise FileNotFoundError
+                return subprocess.CompletedProcess(argv, 0)
+            with self.subTest(want, env=env), unittest.mock.patch.dict(os.environ, env), unittest.mock.patch.object(clip.subprocess, "run", only):
+                for name in {"DISPLAY", "WAYLAND_DISPLAY", "SSH_CONNECTION", "SSH_TTY"} - set(env):
+                    os.environ.pop(name, None)
+                ran.clear()
+                self.m.copy("a" * size)
+                said, until = self.m.s["ui"]["say"]
+                self.assertEqual((said, len(ran)), (want, size < 70000))
+                self.assertEqual(until - time.monotonic() > 2, want != "Copied.")
+                self.assertLessEqual(len(said), 72)  # what fits on the edge at 80 columns
+                if env is ssh:
+                    self.m.s["ui"]["say"] = None
+                    self.m.piece("link").show("a.txt")
+                    self.assertEqual(self.m.s["ui"]["say"][0], cannot + ("is copied." if works else "was sent to the terminal."))
+                    ran.clear()
+                    self.m.piece("link").show("a.txt")  # a double click copies once
+                    self.assertEqual(ran, [])
+
     def test_the_store_is_safe(self):
         out, agent, run = self.asking(lambda text: False)
         for step in make("hello", "def hello():\n    return 1"):
