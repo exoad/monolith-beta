@@ -1,6 +1,7 @@
 <p align="center"><img src="docs/pillar.png" width="80" alt=""></p>
 <h1 align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/logo-dark.svg"><img src="docs/logo-light.svg" width="340" alt="Monolith"></picture></h1>
-<p align="center"><b>The barebones, recursive agent harness for any domain.</b></p>
+<p align="center"><b>A small base to build your own agent on.</b></p>
+<p align="center">What the model outputs IS the harness.</p>
 <p align="center">We don't make features. We take them away. Your agent adds them.</p>
 <p align="center"><sub>Starts at about 370 KB · 73 pieces · 0 dependencies</sub></p>
 <p align="center"><img src="docs/demo.gif" width="720" alt="One Mono changes, then many others, each different"></p>

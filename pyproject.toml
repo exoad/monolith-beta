@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "monolith-harness"
 version = "0.1.0"
-description = "The barebones, recursive agent harness for any domain."
+description = "A small base to build your own agent on"
 readme = "README.md"
 requires-python = ">=3.11"
 license = { text = "Apache-2.0" }
