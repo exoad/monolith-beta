@@ -3,6 +3,7 @@ import fcntl
 import os
 import select
 import struct
+import sys
 import termios
 import time
 import tty
@@ -14,7 +15,12 @@ CUT = b"\x18\x1b\\"  # ends a sequence that was sent in part
 
 def term(do, arg=None):
     """term("open"), "close" (safe at any time), "size" -> (columns, rows), "wait" (seconds) for something to do, "read" -> bytes,
-    "write", "late" -> True while the terminal has not taken all that was written."""
+    "write", "late" -> True while the terminal has not taken all that was written, "news" ends a wait."""
+    if do == "news":
+        try:
+            return os.write(m.s["news"][1], b"!")
+        except BlockingIOError:
+            return  # it has not read the last ones yet
     ui = m.s["ui"]
     fin, fout = m.s["tty_in"], m.s["tty_out"]
     if do in ("write", "late"):
@@ -75,8 +81,11 @@ def note(text):
 
 def life(pid):
     """Something to wait for that is ready when this program has ended."""
-    if hasattr(os, "pidfd_open"):
-        return os.pidfd_open(pid)
+    if sys.platform == "linux":
+        try:
+            return os.pidfd_open(pid)
+        except (AttributeError, OSError):  # an older system, or a container that forbids it
+            return None
     queue = select.kqueue()
     queue.control([select.kevent(pid, select.KQ_FILTER_PROC, select.KQ_EV_ADD, select.KQ_NOTE_EXIT)], 0)
     return queue

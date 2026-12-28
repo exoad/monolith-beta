@@ -1,6 +1,7 @@
 """The command line."""
 import os, re, signal, sys, time
 
+ENDS = [getattr(signal, name) for name in ("SIGINT", "SIGTERM", "SIGHUP", "SIGBREAK") if hasattr(signal, name)]  # the last is of Windows
 HELP = """mono                      open the screen
 mono run "PROMPT"         do one task and print the reply
 mono --resume [ID]        go on with the last session, or with ID (also with run)
@@ -19,7 +20,11 @@ def run(prompt, resume):
     out, err, say, clean = m.s["tty_out"], os.dup(2), m.piece("main").say, m.piece("tail").clean
     log, m.s["log"] = tempfile.mkstemp(prefix="mono-")
     os.dup2(log, 1), os.dup2(log, 2), os.close(log)
-    atexit.register(os.unlink, m.s["log"])
+
+    def forget():
+        null = os.open(os.devnull, os.O_WRONLY)
+        os.dup2(null, 1), os.dup2(null, 2), os.unlink(m.s["log"])  # Windows deletes no file that is open
+    atexit.register(forget)
     agent = m.new_agent(resume)
     at = agent["saved"][0]
     m.send(prompt)
@@ -59,7 +64,7 @@ def signals():
         if now - m.s.setdefault("closing", now) > 5:
             m.term("close")
             os._exit(128 + number)
-    for number in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+    for number in ENDS:
         signal.signal(number, end)
 
 
@@ -72,8 +77,9 @@ def shut():
         return
     with m.s["lock"]:
         agent["queue"].clear()
-    for one in (m.s.get("user") or agent, agent):
-        m.stop(one, 3)  # longer than attempt needs to give up
+    for wait in (0, 3):  # both at once, as a closed window on Windows leaves less than five seconds; 3 is longer than attempt needs to give up
+        for one in (m.s.get("user") or agent, agent):
+            m.stop(one, wait)
     m.stop_programs()
 
 
@@ -118,10 +124,12 @@ def main():
         said = str(error)
         if not getattr(error, "expected", False):
             import traceback
-            said = traceback.format_exc(limit=-4) + "\nmono --safe starts without changed pieces"
+            own = m.s.get("changed") or []
+            said = traceback.format_exc(limit=-4) + (f"\nYour own {', '.join(own)} may not fit this version. mono --safe starts without, mono remove {own[0]} takes the shipped one."
+                                                     if own else "\nmono --safe starts without changed pieces")
         os.write(m.s["tty_out"], f"\n{m.piece('tail').clean(said)}\n".encode("utf-8", "replace"))
         return 1
     finally:
         shut()
-        for number in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+        for number in ENDS:
             signal.signal(number, signal.SIG_IGN)  # nothing is left to interrupt

@@ -17,12 +17,12 @@ def older(full):
     """True for a file from before this message, unless the agent has made it, or left it as it is now, earlier in this chat."""
     now, own = mark(full), m.s["agent"].setdefault("own", {}).get(full)
     turn = time.time() - time.monotonic() + m.s["local"].agent["started"]
-    return bool(now) and own not in (now, True) and min(getattr(os.lstat(full), "st_birthtime", 0), now[1] / 1e9) < turn
+    return bool(now) and own not in (now, True) and min(getattr(os.lstat(full), "st_birthtime", 0), now[1] / 1e9) < turn + 0.05 * m.s["windows"]  # its clock goes in steps of 16 ms
 
 
 def clone(full, place, most=2e8):  # bytes, for a system where it is not free
     import ctypes
-    libc = ctypes.CDLL(None)
+    libc = None if m.s["windows"] else ctypes.CDLL(None)
     if hasattr(libc, "clonefile") and libc.clonefile(os.fsencode(full), os.fsencode(place), 0) == 0:
         return  # macOS
     if os.path.getsize(full) > most:
@@ -30,18 +30,29 @@ def clone(full, place, most=2e8):  # bytes, for a system where it is not free
     shutil.copy2(full, place)
 
 
+def inner(full):
+    """An old path as it stands in a copy. On Windows C:\\a is \\C\\a there, and \\\\server\\share is \\UNC\\server\\share."""
+    drive, rest = os.path.splitdrive(full)
+    return full if not drive else os.sep + (drive[0] + rest if drive[1:] == ":" else "UNC" + full[1:])
+
+
+def outer(part):
+    """The old path again."""
+    return part if not m.s["windows"] else os.sep + part[4:] if part[1:5] == "UNC" + os.sep else part[1:2] + ":" + part[2:]
+
+
 def keep(full, link=False):
     """Copy an older file to the store; with link, for a file that is about to be deleted, it only gets another name there."""
     item, now, root = m.s["local"].item, mark(full), os.path.realpath(m.s["home"])
     copies, aside = item.setdefault("copies", {}), (root + os.sep, os.path.realpath(m.s["temp"]) + os.sep)
-    if not older(full) or (full, now) in copies or full.startswith(aside) or SKIP.search(full) or not m.config().get("kept", True):
+    if not older(full) or (full, now) in copies or full.startswith(aside) or SKIP.search(full.replace(os.sep, "/")) or not m.config().get("kept", True):
         return
     try:
-        if "store" not in item or os.path.lexists(item["store"] + full):
+        if "store" not in item or os.path.lexists(item["store"] + inner(full)):
             item["store"] = os.path.join(root, "kept", m.s["agent"]["id"], str(time.time_ns() // 1000))
-        os.makedirs(os.path.join(root, "kept"), 0o700, exist_ok=True), os.makedirs(os.path.dirname(item["store"] + full), exist_ok=True)
-        (os.link if link and os.stat(full).st_dev == os.stat(root).st_dev else clone)(full, item["store"] + full)
-        copies[full, now] = item["store"] + full
+        os.makedirs(os.path.join(root, "kept"), 0o700, exist_ok=True), os.makedirs(os.path.dirname(item["store"] + inner(full)), exist_ok=True)
+        (os.link if link and os.stat(full).st_dev == os.stat(root).st_dev else clone)(full, item["store"] + inner(full))
+        copies[full, now] = item["store"] + inner(full)
     except OSError as error:
         m.piece("guard").need("change or delete files without a copy", f"Change or delete {full}? No copy can be kept: {error}")
 
@@ -96,12 +107,12 @@ def tell():
         agent["copies"] = agent["id"]
         print(" and ".join(f"{len(some)} older file{'s' * (len(some) > 1)} {word}" for word, some in lost.items()) + ": "
               + ", ".join(full.removeprefix(home) for full in every[:8]) + ", …" * (len(every) > 8)
-              + f"; copies are in {store}{home[:-1] if os.path.isdir(store + home) else ''}")
+              + f"; copies are in {store}{inner(home[:-1]) if os.path.isdir(store + inner(home)) else ''}")
 
 
 def blocked(target, place):
     """What stands in the way of a file: another file, or one that has the name of a folder above it."""
-    above = next((top for top in map(str, pathlib.Path(target).parents) if os.path.lexists(top)), "/")
+    above = next((top for top in map(str, pathlib.Path(target).parents) if os.path.lexists(top)), os.sep)
     return above if not os.path.isdir(above) else target if os.path.lexists(target) and not same(target, place) else None
 
 
@@ -117,11 +128,11 @@ def kept(text=None):
         if not files or time.time() - when > days * 86400 or size > most * 1e9 and folder != tries[0]:
             shutil.rmtree(folder)
             continue
-        old = [place[len(folder):] for place in files]
+        old = [outer(place[len(folder):]) for place in files]
         top = homes.get(chat, "/")
-        top = top if all(path.startswith(top + os.sep) for path in old) else os.path.commonpath(map(os.path.dirname, old))
+        top = top if all(path.startswith(top + os.sep) for path in old) else os.path.commonpath(map(os.path.dirname, old)) if len({os.path.splitdrive(path)[0] for path in old}) == 1 else ""
         if text is None:
-            names = ", ".join(os.path.relpath(path, top) for path in old[:3]) + ", …" * (len(old) > 3)
+            names = ", ".join(os.path.relpath(path, top) if top else path for path in old[:3]) + ", …" * (len(old) > 3)
             said.append(f"{time.strftime('%d %b %H:%M', time.localtime(when))}  {m.piece('guard').short(top)}  {len(old)} file{'s' * (len(old) > 1)}: {names}")
         for place, path in zip(files, old) if text else ():
             if path in back or path in others or text != chat and text not in path:

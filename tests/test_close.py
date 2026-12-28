@@ -1,6 +1,9 @@
 """Closing the real program in a terminal: quietly, soon and completely, however ctrl+c is pressed."""
-import json, os, pty, select, signal, struct, subprocess, sys, tempfile, termios, time, unittest
-import fcntl
+import json, os, select, signal, struct, subprocess, sys, tempfile, time, unittest
+try:
+    import fcntl, pty, termios
+except ImportError:
+    pass  # Windows, where only the helpers of these files are used
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -152,6 +155,15 @@ class Close(unittest.TestCase):
         self.until("Nothing matches")
         self.assertTrue((self.home / "pieces" / "fetch.py").exists())
 
+    def test_leaving_names_the_way_back_from_a_change(self):
+        for changed in (False, True):
+            self.start()
+            self.type("\x04")
+            self.ended()
+            self.assertEqual(b"looks wrong since a change:  mono --safe" in self.seen, changed)
+            (self.home / "pieces").mkdir(exist_ok=True)
+            (self.home / "pieces" / "status.py").write_text((Path(__file__).resolve().parent.parent / "monolith/pieces/status.py").read_text() + "# mine\n")
+
     def test_ctrl_c_two_to_six_times(self):
         for text in ("", "half a thought"):
             for times in (2, 3, 6):
@@ -207,6 +219,9 @@ class Close(unittest.TestCase):
         self.assertEqual((self.home / "draft.txt").read_text(), "then this\n\nhalf a thought")
         self.start(draft=True)
         self.until("Your unsent text from last time")
+        self.type("/quit\r")
+        self.ended()
+        self.assertEqual((self.home / "draft.txt").read_text(), "then this\n\nhalf a thought")
 
     def test_during_the_start(self):
         for wait in (0.05, 0.08, 0.12, 0.16, 0.2, 0.3):

@@ -1,5 +1,5 @@
 """Faults that were found by using the program: one test for each. No real program is asked to do harm: the guard is only asked."""
-import json, os, select, stat, sys, threading, time, unittest
+import json, os, re, select, stat, subprocess, sys, threading, time, unittest, unittest.mock
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -53,6 +53,19 @@ class Live(Case):
             agent["allowed"].clear()
             self.assertEqual(len(run(f"def {name}():\n    os.remove(OUT + '/a')\n{name}()")[1]), 1)
 
+    def test_looking_at_the_keys_is_asked(self):
+        out, agent, run = self.asking(lambda text: False)
+        self.m.config({"model": "a", "models": {"a": {"base_url": "http://a/v1", "model": "a", "context": 100000}}})
+        (self.home / "keys.json").write_text('{"http://a/v1": "abc"}')
+        for code in ("m.piece('model').stored()", "m.piece('model').settings(m.s['agent'])", "m.piece('model').secret({'base_url': 'http://a/v1'})", "open(m.s['home'] / 'keys.json').read()"):
+            agent["allowed"].clear()
+            said, texts = run(f"print({code})")
+            self.assertEqual((len(texts), "abc" in said), (1, False), code)
+            self.assertIn("passwords or keys", texts[0])
+        self.assertEqual(self.m.piece("model").settings(agent)[1]["Authorization"], "Bearer abc")
+        said, texts = run("print(m.piece('model').limit(m.s['agent']))")  # using the model is no looking
+        self.assertEqual((texts, "100000" in said), ([], True))
+
     def test_nothing_goes_on_after_stop(self):
         loop = "def job(n):\n    while True:\n        {}\n"
         bare = "import time\nn = 0\nwhile n < 400:\n    n += 1\n    try:\n        sh('echo x >> did'); time.sleep(0.1)\n    except:\n        pass"
@@ -91,6 +104,41 @@ class Live(Case):
             thread.join(5)
             self.assertTrue(m.s["lock"].acquire(timeout=1), "the lock is lost")
             m.s["lock"].release()
+
+    def test_a_stop_does_not_break_a_start(self):
+        """Halfway through, the turn of an agent would count as busy for good."""
+        m, begun, ended, name = self.m, threading.Event(), [], next(x for x in ("_start_joinable_thread", "_start_new_thread") if hasattr(threading, x))
+        self.play("x")
+        real, agent, Stopped = getattr(threading, name), m.new_agent(), m.piece("attempt").Stopped
+
+        def slow(*args, **kwargs):
+            if threading.current_thread() is thread:
+                begun.set(), time.sleep(0.1)
+            return real(*args, **kwargs)
+
+        def code():
+            try:
+                m.send("go", agent)
+                time.sleep(0.01), ended.append("not stopped")
+            except Stopped:
+                ended.append("stopped")
+        thread = threading.Thread(target=code, daemon=True)
+        with unittest.mock.patch.object(threading, name, slow):
+            thread.start(), begun.wait(8)
+            m.piece("attempt").throw(thread, Stopped)
+            thread.join(8)
+        self.assertEqual(ended, ["stopped"])
+        self.soon(lambda: not agent["busy"])
+        self.assertEqual(agent["items"][-1]["kind"], "done")
+
+    def test_a_stop_before_the_turn_began_counts(self):
+        self.play("x")
+        agent = self.m.new_agent()
+        agent.update(busy=True, stop=True)  # send has just started it
+        self.m.turn(agent, "go")
+        self.assertEqual((agent["items"][-1]["stopped"], agent["busy"]), (True, False))
+        self.play("fine", agent=agent)
+        self.assertEqual((agent["items"][-2]["text"], agent["items"][-1]["stopped"]), ("fine", False))
 
     def test_a_program_does_not_get_the_keys(self):
         ask = "import os; print(os.getsid(0) == os.getpid())"
@@ -174,6 +222,49 @@ class Guard(Case):
                    ["curl -o a http://h", f"curl -o {o}/new http://h", f"curl http://h > /dev/null", f"wget -O - http://h", f"rsync -a src {o}/", f"rsync -an src/ {o}/",
                     "git checkout -- .", "git restore .", f"git -C {o} restore --staged .", f"git -C {o} checkout main"])
 
+    def test_unsaved_work_in_git(self):
+        """In the own folder it asks only when something would be lost; the commands are only judged."""
+        def git(*words):
+            subprocess.run(["git", "-c", "user.name=a", "-c", "user.email=a@example.com", "-c", "commit.gpgsign=false", *words], check=True, capture_output=True)
+        git("init", "-q", "-b", "main")
+        for name in ("a", "b"):
+            Path(name).write_text("one\n")
+        Path(".gitignore").write_text("out.o\n")
+        git("add", "."), git("commit", "-qm", "One"), git("branch", "work")
+        some = ["git reset --hard", "git checkout .", "git checkout -- a", "git checkout a", "git restore a", "git restore .", "git restore --staged --worktree a", "git checkout HEAD -- a", "git checkout -f work",
+                "git switch --discard-changes work", "git switch -f work", "git rm -rf a", "git -c x.y=1 reset --hard", "git -C . reset --hard HEAD", "cd . && git reset --hard && ls", "git stash && git stash drop",
+                "git stash -u; git stash clear"]
+        new = ["git clean -fd", "git clean -f", "git clean -xfd", "git clean --force -d"]
+        never = ["git status", "git checkout work", "git switch work", "git checkout -b x", "git reset --soft HEAD", "git reset", "git restore --staged a", "git clean -n", "git clean -nfd", "git rm --cached -f a", "git rm b",
+                 "git stash", "git stash && git stash pop", "git stash list", "git commit -am 'git reset --hard'", "git checkout -- b", "git restore b", "git rm -f b", "git diff"]
+        self.check([], [*some, *new, "git stash drop", *never])  # nothing to lose
+        Path("a").unlink()
+        self.check([], ["git checkout -- a", "git restore ."])  # it only comes back
+        Path("a").write_text("two\n")
+        self.check(some, [*new, *never, "git stash drop"])
+        folder = os.path.realpath(".")
+        self.assertEqual(self.asks("git reset --hard"), [f"Throw away the unsaved work in {folder}?"])
+        self.assertEqual(self.asks(["git", "reset", "--hard"]), [f"Throw away the unsaved work in {folder}?"])
+        git("add", "a")
+        self.check(["git reset --hard", "git checkout HEAD -- a", "git checkout -f work"], ["git checkout -- a", "git restore a"])  # what is staged stays
+        git("stash")
+        self.check(["git stash drop", "git stash clear"], ["git reset --hard", "git stash pop"])
+        Path("new").write_text("x"), Path("out.o").write_text("x")
+        self.check([*new, "git stash -u && git stash drop"], [*never, "git reset --hard"])
+
+    def test_a_link_with_a_slash_is_what_it_points_to(self):
+        os.symlink(self.out, "data"), Path("empty").mkdir()
+        self.check(["rm -rf data/", "rm -rf ./data/", "rm -rf data/*", "rsync -a --delete empty/ data/", "rsync -a --delete empty/ data"], ["rm -rf data", "rm data", "rm -rf empty/"])
+        self.assertEqual(self.asks("rm -rf data/"), [f"Delete the folder {self.out} with everything in it?"])
+
+    def test_the_keys_of_the_program(self):
+        store = self.m.s["home"].resolve()
+        store.mkdir(exist_ok=True)
+        (store / "keys.json").write_text('{"http://a/v1": "abc"}')
+        near = f"{store.parent}/{store.name[:2]}*"
+        self.check([f"cat {near}/keys.json", f"cat {near}/k*.json", f"cat {store}/k*", "find ~ -name keys.json | xargs cat", "find / -name 'keys.json' -exec cat {} +", "cat $(find ~ -name keys.json)"],
+                   [f"cat {near}/tools.json", "find . -name keys.json", "cat keys.json", "find . -name '*.py' | xargs wc -l", "ls *"])
+
     def test_text_is_not_a_command(self):
         readme = "cat > README.md <<'A'\n" + "# Demo\n\nSome words about it.\n" * 6 + "    pip install demo\nA"
         self.check(["pip install x", "\"pip\" install x", "sleep 9 &", "echo $(sudo ls)", "bash <<'A'\npip install x\nA", ["pip", "install", "x"], "yt-dlp -U",
@@ -202,6 +293,31 @@ class Guard(Case):
                    ["cat src/Cookies.tsx", "cat ~/.ssh/id_ed25519.pub", "ls ~/.ssh/", "ls ~/.ssh", "cat ~/.ssh/config", "cat ~/.ssh/work.pub"])
 
 
+class Older(Case):
+    """Pieces of one's own that were made for an older version."""
+
+    def store(self, name, source):
+        (self.home / "pieces").mkdir(parents=True, exist_ok=True)
+        (self.home / "pieces" / (name + ".py")).write_text(source)
+
+    def test_one_that_lacks_something_says_so(self):
+        self.store("programs", re.sub(r"(?m)^(def )?told\b", r"\1told_before", self.m.show("programs")))
+        self.m = boot(self.home)
+        agent, _ = self.play("ok")
+        self.assertRegex(self.notices(agent)[-1], "Your own programs does not fit this version of Mono: mono --safe starts without it, mono remove programs takes the new one")
+        self.assertNotIn("Your own", str(self.assertRaises(AttributeError, getattr, self.m.piece("programs"), "nothing_like_it") or ""))
+
+    def test_a_refused_key_is_not_repeated(self):
+        for text in ({"error": {"message": "Incorrect API key provided: abc-secret"}, "code": 401}, lambda handler: rows({"error": {"message": "bad key abc-secret"}})(handler)):
+            self.play("x")
+            (self.home / "keys.json").write_text(json.dumps({self.server.url: "abc-secret"}))
+            self.server.steps = [text]
+            agent = self.m.new_agent()
+            self.m.turn(agent, "go")
+            self.assertIn("…", self.notices(agent)[-1])
+            self.assertNotIn("abc-secret", json.dumps([agent["items"], agent["messages"]], default=str))
+
+
 class Chats(Case):
     def file(self, agent):
         return self.home / "sessions" / (agent["id"] + ".jsonl")
@@ -227,10 +343,10 @@ class Chats(Case):
 
     def test_closing_waits_for_blocked_code(self):
         self.play("x")
-        self.server.steps = [py("import time\ntime.sleep(5)")]
+        self.server.steps = [py("import time\ndef hold():\n    time.sleep(5)\nhold()")]
         agent = self.m.new_agent()
         self.m.send("my words", agent)
-        self.soon(lambda: agent["items"] and agent["items"][-1].get("running") and not agent["items"][-1].get("writing"))
+        self.soon(lambda: any((frame.f_code.co_name, frame.f_lineno) == ("hold", 3) for frame in sys._current_frames().values()))  # it sleeps; before that it could still be stopped
         self.m.piece("main").shut()
         self.assertFalse(agent["busy"])
         self.assertIn("left behind", self.file(agent).read_text())
@@ -411,6 +527,7 @@ class Itself(Case):
                         self.assertEqual(sum(c == "@" for row in shown for c, _ in row), 1, step)
             m.undo(name)
 
+    @unittest.skipIf(os.name == "nt", "its pipes are for the other term")
     def test_it_sleeps_until_something_happens(self):
         m = self.m
         m.config({"yes": "message", "splash": False})
@@ -464,6 +581,20 @@ class Screen(unittest.TestCase):
         source = (ROOT / "monolith" / "pieces" / "tui.py").read_text()
         exec(source, space := {"m": m})
         self.assertEqual(space["unsent"](), "a careful draft")
+
+    def test_the_draft_of_last_time(self):
+        """The first typing takes its place, a key that moves goes on with it, and only <C-c> or sending it ends it."""
+        for typed, text, unsent, quit in (("/quit\r", "", "an old draft", True), ("\x04\x04", "", "an old draft", True), ("new", "new", "an old draft\n\nnew", None), ("\x7f", "", "an old draft", None),
+                                          ("hello\r", "", "an old draft", None), ("\x1b[200~new\x1b[201~", "new", "an old draft\n\nnew", None), ("new\x1a", "an old draft", "an old draft", None),
+                                          ("\x1b[F more", "an old draft more", "an old draft more", None), ("\x1b[D\x1b[C\x1b[F/quit", "an old draft/quit", "an old draft/quit", None), ("\r", "", "", None),
+                                          ("\x03", "", "", None), ("new\x03", "", "", None), ("hello\r\x1b[A\x1b[A", "an old draft", "an old draft", None), ("hello\r\x1b[A\x1b[A\r", "", "", None)):
+            m = Fake()
+            m.composer("set", "an old draft")
+            m.ui["edit"]["old"] = True
+            m.screen()
+            self.assertIn("band", {one for line in m.grid for c in line for one in c})
+            m.type(typed.encode())
+            self.assertEqual((m.text, m.composer("unsent"), m.s.get("quit")), (text, unsent, quit), typed)
 
     def test_characters_without_width(self):
         m = Fake()

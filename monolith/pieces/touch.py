@@ -1,5 +1,5 @@
 """Tells the screen that something changed, and adds items to the list it shows."""
-import os, time
+import time
 
 
 def touch(item=None, agent=None):
@@ -9,10 +9,7 @@ def touch(item=None, agent=None):
             m.s["count"] += 1
             item["n"] = m.s["count"]
             (agent or m.s["agent"])["items"].append(item)
-    m.s["version"] = time.monotonic_ns()  # no lock: code that is stopped just now would keep it for good
+    m.s["version"] = time.perf_counter_ns()  # the other clock of Windows goes in steps of 16 ms; no lock: code that is stopped just now would keep it for good
     if "news" in m.s:
-        try:
-            os.write(m.s["news"][1], b"!")  # the screen may be asleep
-        except BlockingIOError:
-            pass  # it has not read the last ones yet
+        m.term("news")  # the screen may be asleep
     return item

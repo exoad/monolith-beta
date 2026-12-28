@@ -4,10 +4,11 @@ import subprocess
 
 
 def clipboard(text):
-    for program in ("pbcopy", "wl-copy", "xclip -selection clipboard"):
+    for program in ("pbcopy", "wl-copy", "xclip -selection clipboard", "clip.exe"):  # the last on Windows, and in WSL
         try:
-            subprocess.run(program.split(), input=text.encode(), timeout=2, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-            break
+            done = subprocess.run(program.split(), input=text.encode("utf-16" if program == "clip.exe" else "utf-8"), timeout=2, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            if not done.returncode:  # wl-copy may be there and the screen another one
+                break
         except (OSError, subprocess.SubprocessError):
             continue
     if len(text) < 70000:

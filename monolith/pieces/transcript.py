@@ -30,7 +30,7 @@ def own(path):
     """True for a file that is not the user's work: in the program's own store, or left by Python beside a script."""
     home = m.s.get("home")
     path = os.path.realpath(os.path.expanduser(str(path)))
-    return "/__pycache__/" in path or bool(home) and any(path.startswith(os.path.realpath(os.path.join(home, part)) + os.sep) for part in ("history", "pieces"))
+    return "__pycache__" in path.split(os.sep) or bool(home) and any(path.startswith(os.path.realpath(os.path.join(home, part)) + os.sep) for part in ("history", "pieces"))
 
 
 def remark(it):
@@ -161,7 +161,7 @@ def transcript(width):
     is_open = ui.setdefault("open", set())
     items, busy, way = place()
     path = way[-1]["id"] if way else ()
-    face, kept = (width, path, m.s.get("edits")), ui.get("drawn")
+    face, kept = (width, ui.get("size"), path, m.s.get("edits")), ui.get("drawn")
     if not kept or kept["face"] != face or kept["items"] is not items:
         kept = ui["drawn"] = {"face": face, "items": items, "rows": {}, "past": (None, [])}
     rows, opened = [], [(k, repr(k)) for k in is_open]

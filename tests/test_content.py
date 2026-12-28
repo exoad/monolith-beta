@@ -12,7 +12,7 @@ PIECES = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))
 
 class Pieces:
     def __init__(self, items=()):
-        self.s = {"agent": {"items": list(items)}, "ui": {"open": set(), "tick": 0, "hover": None}}
+        self.s = {"agent": {"items": list(items)}, "ui": {"open": set(), "tick": 0, "hover": None}, "windows": os.name == "nt"}
         self.loaded = {}
 
     def piece(self, name):

@@ -31,6 +31,10 @@ def python(code, item):
             seen.__dict__.update({k: v for k, v in (m.s.get("user") or {"space": {}})["space"].items() if k == "_" or k[0] != "_" and k != "m"})
     sys.modules["m"] = m  # some models write `import m`
     tree = ast.parse(code, file)
+    if "sqlite3" in code:  # each run has a thread of its own, and a connection must still work in the next
+        import functools, sqlite3
+        if not isinstance(sqlite3.connect, functools.partial):
+            sqlite3.connect = functools.partial(sqlite3.connect, check_same_thread=False)
     item["call"] = summary(tree, code)
     for node in tree.body:
         if node is tree.body[-1] and isinstance(node, ast.Expr):

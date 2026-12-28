@@ -34,7 +34,8 @@ def bad_line(text):
 
 def ended(code, text):
     """A program that failed: its exit code, and the line that says why."""
-    said = bad_line(text) or (lines(text) or [""])[-1]
+    shown = re.search(r"((?:^(?!At line:|\+ ).+\n)+)At line:\d+ char:\d+", str(text), re.M)  # PowerShell shows the place after the reason
+    said = " ".join(shown[1].split()) if shown else bad_line(text) or (lines(text) or [""])[-1]
     return ": ".join([f"exit {code}"] * bool(code or not said) + [plain(said)] * bool(said))
 
 

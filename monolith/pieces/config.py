@@ -27,8 +27,8 @@ def named(models, name):
 
 
 def shown(models, key):
-    """How this one is shown: <provider>/<model>, unless that is another one."""
-    new = called(models[key])
+    """How this one is shown: <provider>/<model>, unless that is another one. A name that has this form already was chosen."""
+    new = "" if "/" in key else called(models[key])
     return new if new and named(models, new) == key else key
 
 
@@ -39,7 +39,7 @@ def config(new=None):
     data = {"model": "", "models": {}}
     if path.exists():
         try:
-            data.update(json.loads(path.read_text()))
+            data.update(json.loads(path.read_text("utf-8-sig")))  # Notepad puts a mark in front
         except ValueError as error:
             raise m.piece("model").fail(f"{path} is not valid JSON: {error}") from None
     if not data["model"] and data["models"]:

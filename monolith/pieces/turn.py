@@ -22,7 +22,7 @@ def end(agent):
 
 def turn(agent, text):
     """Run loop steps until the reply is complete, and again for messages that came during the last one."""
-    agent.update(busy=True, stop=False)
+    agent.update(busy=True, stop=agent["busy"] and agent["stop"])  # it may have been stopped before it began
     agent["queue"].insert(0, text)
     while True:
         agent.update(failed=False, started=time.monotonic(), touched={}, named={},

@@ -13,7 +13,7 @@ def composer(do, *args):
     """composer("type", text), "paste", "key" (name) -> used or not, "set", "get" (whole text), "unsent", "clear", "remember",
     "height" (columns, limit), "draw" (grid, x, y, w, h) -> caret, "click" (row, column, dragging), "picked" (selected text)."""
     e = m.s["ui"].setdefault("edit", dict(text="", pos=0, mark=None, top=0, width=60, undo=[], redo=[], cut="", pastes={},
-                                          history=[], kept="", back=None, goal=None, kind="", when=0.0, unsaved=0.0, follow=True))
+                                          history=[], kept="", old=False, before="", back=None, goal=None, kind="", when=0.0, unsaved=0.0, follow=True))
     return {"type": write, "paste": paste, "key": key, "set": put, "get": get, "unsent": unsent, "clear": lambda e: put(e, ""), "remember": remember,
             "height": height, "draw": draw, "click": click, "picked": picked, "rows": rows}[do](e, *args)
 
@@ -113,23 +113,26 @@ def get(e):
 
 def unsent(e):
     """What must not be lost: an earlier message that is only looked at does not replace what was being written."""
-    if e["kept"] and e["back"] is not None:
-        return e["kept"]
-    return "\n\n".join(filter(str.strip, (e["kept"], whole(e)))) or whole(e)
+    now = "" if e["kept"] and e["back"] is not None else whole(e)
+    return "\n\n".join(dict.fromkeys(filter(str.strip, (e["before"], e["kept"], now)))) or now
 
 
 def change(e, a, b, new, kind=""):
-    """Every change goes through here, so that every change can be undone. Quick typing is undone together."""
-    now = time.monotonic()
+    """Every change goes through here, so that every change can be undone. Quick typing is undone together. "old" is the
+    unsent text of last time: the first change replaces it, as if it were selected. It is "before" then, for <Up> and the next time."""
+    now, was = time.monotonic(), whole(e)
+    if e["old"]:
+        remember(e, was)
+    e["before"] = was if e["old"] else "" if was == e["before"] else e["before"]
     if not (kind == "typing" == e["kind"] and now - e["when"] < 1.5 and e["undo"]):
         e["undo"] = e["undo"][-300:] + [(e["text"], e["pos"])]
-    e.update(text=e["text"][:a] + new + e["text"][b:], pos=a + len(new), mark=None, goal=None, back=None, redo=[],
+    e.update(text=e["text"][:a] + new + e["text"][b:], pos=a + len(new), mark=None, goal=None, back=None, redo=[], old=False,
              kind=kind, when=now, unsaved=now, follow=True)
     return True
 
 
 def span(e):
-    return sorted((e["pos"] if e["mark"] is None else e["mark"], e["pos"]))
+    return [0, len(e["text"])] if e["old"] else sorted((e["pos"] if e["mark"] is None else e["mark"], e["pos"]))
 
 
 def write(e, text):
@@ -147,13 +150,14 @@ def paste(e, text):
 
 
 def put(e, text):
-    e["top"] = 0
+    e.update(top=0, old=False)
     return change(e, 0, len(e["text"]), text)
 
 
 def remember(e, text):
     if text.strip() and e["history"][-1:] != [text]:
         e["history"].append(text)
+    e["before"] = "" if text == e["before"] else e["before"]  # now it is sent
 
 
 def word(text, at, way):
@@ -185,7 +189,7 @@ def go(e, pos, select, goal=None):
         e["mark"] = e["pos"]
     elif not select:
         e["mark"] = None
-    e.update(pos=pos, goal=goal, kind="", follow=True)
+    e.update(pos=pos, goal=goal, kind="", follow=True, old=False)
     return True
 
 
@@ -272,7 +276,7 @@ def older(e, way):
         e["back"], e["text"], e["kept"] = None, e["parked"], ""
     else:
         e["back"], e["text"] = at, e["history"][at]
-    e.update(pos=len(e["text"]), mark=None, goal=None, follow=True)
+    e.update(pos=len(e["text"]), mark=None, goal=None, follow=True, old=False)
     return True
 
 

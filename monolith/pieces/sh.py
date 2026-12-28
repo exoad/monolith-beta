@@ -1,5 +1,5 @@
 """Runs shell commands."""
-import codecs, os, signal, subprocess, threading, time
+import codecs, re, subprocess, threading, time
 
 TOOL = True
 
@@ -15,9 +15,10 @@ def sh(command, timeout=120, cwd=None):
     """Run a shell command; returns its output as text, with .code and .ok; it ends after timeout seconds."""
     local = m.s["local"]
     agent, call = getattr(local, "agent", None), getattr(local, "call", None)
-    process = subprocess.Popen(["/bin/bash", "-c", "set -o pipefail\n" + command], cwd=cwd, stdin=subprocess.DEVNULL,
-                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True)
-    m.s.setdefault("groups", {})[process.pid] = command
+    own = m.piece("programs")
+    process = subprocess.Popen(own.shell(command), **{**own.APART, "cwd": cwd, "stdin": subprocess.DEVNULL, "stdout": subprocess.PIPE,
+                                                      "stderr": subprocess.STDOUT})
+    own.follow(process, command)
     lines, begun, shown, then = [], time.monotonic(), 0, 0.0
 
     def collect():
@@ -47,16 +48,14 @@ def sh(command, timeout=120, cwd=None):
             process.stdout.close()
     finally:
         if process.returncode is None:
-            try:
-                os.killpg(process.pid, signal.SIGKILL)
-            except OSError:
-                pass
+            own.end(process.pid, True, True)
             process.wait()
         if agent and process in agent["procs"]:
             agent["procs"].remove(process)
         for one in filter(None, (agent and local.item, call)):
             one["latest"] = ""
-    out, quiet = Output("".join(lines)), m.piece("circle").harmless(command)
+    text = "".join(lines)
+    out, quiet = Output(re.sub(r"\r(?=\n)|\x1b\[[\d;]*m", "", text) if m.s["windows"] else text), m.piece("circle").harmless(command)
     out.code = 0 if process.returncode in (141, -13) else process.returncode
     out.ok = out.code == 0 or quiet and out.code == 1 and not out.strip()
     if out.ok and not quiet and m.piece("outcome").bad_line(out):

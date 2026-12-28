@@ -1,5 +1,39 @@
-"""Finds programs that the agent started and that still run."""
-import os, subprocess
+"""Starts, finds and ends the programs of the agent."""
+import os, signal, subprocess
+
+APART = {"start_new_session": True}  # so that a program cannot read the keys or write on the screen
+told = list  # what the model must know about this system: nothing
+
+
+def shell(command):
+    """The program with its arguments that runs a command."""
+    import shutil
+    bash = "/bin/bash" if os.path.exists("/bin/bash") else shutil.which("bash")  # Alpine has none, NixOS has it elsewhere
+    return [bash, "-c", "set -o pipefail\n" + command] if bash else ["/bin/sh", "-c", command]
+
+
+def follow(process, command):
+    """Remember a program that was just started: stopping finds what it started by its group."""
+    m.s.setdefault("groups", {})[process.pid] = command
+
+
+def end(pid, hard=False, group=False):
+    """End a program, or with group all that it started, politely or at once."""
+    try:
+        (os.killpg if group else os.kill)(pid, signal.SIGKILL if hard else signal.SIGTERM)
+    except OSError:
+        pass
+
+
+def alive(pid):
+    """True while it runs; a program that ended but was not collected yet does not count."""
+    try:
+        os.kill(pid, 0)
+        return os.waitid(os.P_PID, pid, os.WEXITED | os.WNOHANG | os.WNOWAIT) is None
+    except ProcessLookupError:
+        return False
+    except (AttributeError, OSError):  # not a child of this program, but it runs
+        return True
 
 
 def started():
@@ -28,7 +62,8 @@ def table():
     if not started():
         return []
     try:
-        text = subprocess.run(["/bin/ps", "-axo", "pid=,ppid=,pgid=,stat=,command="], capture_output=True, text=True, timeout=5, start_new_session=True).stdout  # ctrl+c must not cut it off
+        text = subprocess.run(["/bin/ps", "-axo", "pid=,ppid=,pgid=,stat=,command="], capture_output=True, text=True, timeout=5,
+                              **APART).stdout  # else ctrl+c would end it too, halfway
     except (OSError, subprocess.SubprocessError):
         text = ""
     if not text:

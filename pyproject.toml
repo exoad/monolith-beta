@@ -22,4 +22,4 @@ monolith = "monolith.__main__:m"
 packages = ["monolith"]
 
 [tool.setuptools.package-data]
-monolith = ["pieces/*.py", "mono.sh"]
+monolith = ["pieces/*.py", "mono.sh", "windows/*.py"]

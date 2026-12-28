@@ -508,6 +508,8 @@ def press(ui, name):
         ui.update(picked=None, last=None)
     elif name == "ctrl+c":
         leave(ui, e, before and before[0] == name)
+    elif name == "ctrl+d" and not e["text"]:
+        m.s["quit"] = True
     elif name == "enter":
         if e["text"][:e["pos"]].endswith("\\") and not m.menu("code", e["text"]):  # a backslash before enter: a new line
             e["mark"] = e["pos"] - 1
@@ -560,7 +562,7 @@ def leave(ui, e, twice):
     ui["cleared"] = m.composer("unsent")
     m.composer("remember", ui["edit"]["kept"])
     m.composer("remember", ui["cleared"])
-    ui["edit"]["kept"] = ""
+    ui["edit"].update(kept="", before="")
     if e["text"]:
         write("clear")
     ui["marked"] = None
@@ -572,6 +574,10 @@ def send(ui, e):
     if text.strip() == ".." and ui["path"]:
         write("clear")
         return m.act(("up",))
+    if text.strip() in ("exit", "quit"):
+        write("clear")
+        m.s["quit"] = True
+        return
     if m.menu("code", text):
         return m.menu("run")
     if "{" in e["text"]:

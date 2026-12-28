@@ -1,4 +1,4 @@
-import json, os, pty, re, select, subprocess, sys, tempfile, threading, time, unittest, unittest.mock
+import json, os, re, select, subprocess, sys, tempfile, threading, time, unittest, unittest.mock
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -6,11 +6,11 @@ sys.path[:0] = [str(ROOT), str(ROOT / "tests")]
 from fake_server import FakeServer, rows
 
 
-def boot(home):
+def boot(home, **more):
     """A program in this process, made as the start stub does it."""
     path = ROOT / "monolith" / "pieces" / "loader.py"
     m = type("M", (), {})()
-    m.s = {"home": Path(home).resolve(), "shipped": path.parent}
+    m.s = {"home": Path(home).resolve(), "shipped": path.parent, **more}
     old, sys.argv = sys.argv, ["mono", "run"]
     try:
         exec(compile(path.read_text(), str(path), "exec"), space := {"m": m})
@@ -35,13 +35,14 @@ def make(name, code):
 
 class Core(unittest.TestCase):
     def setUp(self):
-        folder = tempfile.TemporaryDirectory()
+        folder = tempfile.TemporaryDirectory(ignore_cleanup_errors=os.name == "nt")  # there no file goes that is still open
         self.addCleanup(folder.cleanup)
         self.home, cwd, out, err = Path(folder.name) / "home", os.getcwd(), sys.stdout, sys.stderr
         env, temp, start = dict(os.environ), tempfile.tempdir, threading.Thread.start
         begin = subprocess.Popen.__init__
         self.addCleanup(lambda: (os.environ.clear(), os.environ.update(env), setattr(tempfile, "tempdir", temp),
                                  setattr(threading.Thread, "start", start), setattr(subprocess.Popen, "__init__", begin)))
+        os.environ["USERPROFILE"] = folder.name + "/user"  # the home folder on Windows: no test comes near the real one
         (Path(folder.name) / "work").mkdir()
         os.chdir(Path(folder.name) / "work")
         self.addCleanup(lambda: (os.chdir(cwd), setattr(sys, "stdout", out), setattr(sys, "stderr", err)))
@@ -419,10 +420,11 @@ class Core(unittest.TestCase):
         self.assertEqual([i["kind"] for i in agent["items"]], ["user", "notice", "thought", "text", "done"])
         self.assertRegex(agent["items"][1]["text"], "503: Loading model. It went on after [6-9] seconds")
         self.assertFalse(agent["failed"])
-        self.server.steps, begun = [busy], clock()
+        self.server.steps = [busy]
         self.m.send("again", agent)
         while "Trying again in" not in str(agent["items"][-1]):
             time.sleep(0.02)
+        begun = clock()
         self.m.stop(agent)
         while agent["busy"]:
             time.sleep(0.02)
@@ -891,8 +893,9 @@ class Core(unittest.TestCase):
                                "diskutil eraseDisk JHFS+ X disk9 ;; dd if=a of=/dev/disk9 ;; mkfs.ext4 /dev/sdz1 ;; rsync -a --delete a/ host:/b/ ;; "
                                "terraform destroy ;; terraform apply -auto-approve ;; gh repo delete a/b ;; aws s3 rm s3://a",
                 "change your": "crontab new.txt ;; crontab -r ;; echo x | crontab ;; echo a >> ~/.zshrc ;; echo a >> \"$HOME/.zshrc\" ;; "
-                               "cd && echo a >>.zshrc ;; tee -a ~/.bashrc ;; cp a.plist ~/Library/LaunchAgents/",
-                "read browser": "cat .env ;; source .env ;; . ./.env ;; grep KEY .env"}.items():
+                               "cd && echo a >>.zshrc ;; tee -a ~/.bashrc ;; systemctl --user enable a ;; cp a.service ~/.config/systemd/user/ ;; cp a.plist ~/Library/LaunchAgents/",
+                "install": "apk add git ;; pacman -S git ;; pacman -Syu ;; flatpak install a ;; zypper install a",
+                "read browser": "secret-tool lookup a b ;; cat .env ;; source .env ;; . ./.env ;; grep KEY .env"}.items():
             for command in commands.split(" ;; "):
                 kinds.clear()
                 guard(command)
@@ -907,6 +910,42 @@ class Core(unittest.TestCase):
         with unittest.mock.patch.dict(os.environ, HOME=os.getcwd()):
             run("os.remove('a.txt')"), run("open('b.txt', 'w')")
         self.assertEqual(kinds, [f"delete in {os.path.realpath(os.getcwd())}"])
+
+    def test_a_connection_lives_on(self):
+        """Each run has a thread of its own. With luck the next one gets the number of the last, and nobody noticed."""
+        import sqlite3
+        self.addCleanup(setattr, sqlite3, "connect", sqlite3.connect)
+        for code in ("import sqlite3\ndb = sqlite3.connect(':memory:')", "from sqlite3 import connect\ndb = connect(':memory:')"):
+            agent, _ = self.play(py(code), "ok")
+            self.assertEqual(agent["space"]["db"].execute("select 1").fetchone(), (1,))  # this is another thread for certain
+            agent["space"]["db"].close()
+
+    def test_as_on_linux(self):
+        """What is different there, made up: no Linux is needed for it, and none is proven by it."""
+        own, term, clip, ran = self.m.piece("programs"), self.m.piece("term"), self.m.piece("clipboard"), []
+        with unittest.mock.patch("os.path.exists", lambda path: False):
+            for bash, first in (("/run/bin/bash", ["/run/bin/bash", "-c", "set -o pipefail\nls"]), (None, ["/bin/sh", "-c", "ls"])):
+                with unittest.mock.patch("shutil.which", lambda name: bash):
+                    self.assertEqual(own.shell("ls"), first)
+        with unittest.mock.patch("sys.platform", "linux"):
+            for found in (PermissionError, 7):
+                with unittest.mock.patch("os.pidfd_open", create=True, side_effect=found if found is PermissionError else None, return_value=found):
+                    self.assertEqual(term.life(1), None if found is PermissionError else 7)
+
+        def run(argv, **_):  # an X11 screen, where wl-copy is installed too
+            ran.append(argv[0])
+            if argv[0] == "pbcopy":
+                raise FileNotFoundError
+            return subprocess.CompletedProcess(argv, argv[0] == "wl-copy")
+        self.m.s["ui"], self.m.s["live"]["term"]["term"] = {}, lambda do, arg=None: ran.append(arg[:7])
+        with unittest.mock.patch.object(clip.subprocess, "run", run):
+            self.m.clipboard("a")
+        self.assertEqual(ran, ["pbcopy", "wl-copy", "xclip", "\x1b]52;c;"])
+        with unittest.mock.patch("subprocess.run", side_effect=OSError):  # neither ps nor a clipboard, as over ssh
+            self.m.clipboard("a")
+            self.m.s["groups"] = {os.getpgid(0): "me"}
+            self.assertEqual(own.table(), [(os.getpgid(0), "me")])
+        self.m.s["groups"] = {}
 
     def test_the_store_is_safe(self):
         out, agent, run = self.asking(lambda text: False)
@@ -1068,6 +1107,7 @@ class Core(unittest.TestCase):
                "    os.write(m.s['tty_out'], b'SCREEN ' + str('LEAK' in out).encode())\n")
         (self.home / "pieces").mkdir(parents=True)
         (self.home / "pieces" / "tui.py").write_text(tui)
+        import pty
         master, slave = pty.openpty()
         env = {**os.environ, "MONOLITH_HOME": str(self.home), "PYTHONPATH": str(ROOT)}
         process = subprocess.Popen([sys.executable, "-m", "monolith"], stdin=slave, stdout=slave, stderr=slave, env=env)

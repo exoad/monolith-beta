@@ -1,5 +1,5 @@
 """Talks to a chat completions server and streams the answer."""
-import functools, json, os, queue, re, socket, ssl, threading, time, urllib.error, urllib.request
+import functools, json, os, queue, re, socket, ssl, sys, threading, time, urllib.error, urllib.request
 
 
 class ModelError(Exception):
@@ -17,11 +17,28 @@ def fail(text, too_long=False, passing=False, broken=False):
 
 def stored():
     """The keys that `setup` keeps, {address: key}. The guard asks before anything else reads that file."""
+    asked()
     try:
         keys = json.loads((m.s["home"] / "keys.json").read_text())
         return keys if isinstance(keys, dict) else {}
     except (OSError, ValueError):
         return {}
+
+
+def secret(entry):
+    """The key for an entry of "models", or None."""
+    return os.environ.get(entry.get("key_env") or "", "") or stored().get(str(entry.get("base_url")).rstrip("/"))
+
+
+def asked():
+    """The agent's code may use the model, but looking at the keys themselves is asked about, as opening their file is."""
+    frame = sys._getframe(2)
+    while frame.f_globals is globals() and frame.f_code.co_name in ("secret", "settings"):
+        frame = frame.f_back
+    name = str(frame.f_globals.get("__name__"))
+    if getattr(m.s.get("local"), "item", None) and (name == "__python__" or m.is_made(name.removeprefix("piece."))):
+        guard = m.piece("guard")
+        guard.need(guard.KINDS[1][0], f"The agent wants to {guard.KINDS[1][0]}: {m.s['home'] / 'keys.json'}")
 
 
 def settings(agent):
@@ -34,14 +51,14 @@ def settings(agent):
     if name and models and not key:
         raise fail(f"There is no model {name!r} in {path}. There are: {', '.join(names.shown(models, one) for one in models)}.")
     if not key:
-        raise fail(f"No model is set up. Run this in a terminal: {m.s['shipped'].parents[1] / 'setup'}")
+        raise fail(f"No model is set up. Run this in a terminal: {m.s['shipped'].parents[1] / 'setup'}{'.cmd' * m.s['windows']}")
     entry = models[key]
     for part in ("base_url", "model"):
         if not entry.get(part):
             raise fail(f'The model "{name}" in config.json has no "{part}".')
     if not str(entry.get("context") or 0).isdigit():
         raise fail(f'The "context" of the model "{name}" in config.json must be a number, such as 128000.')
-    key = os.environ.get(entry.get("key_env") or "", "") or stored().get(entry["base_url"].rstrip("/"))
+    key = secret(entry)
     if entry.get("key_env") and not key:
         raise fail(f"The key for {name} is missing: set the environment variable {entry['key_env']}.")
     headers = {"Content-Type": "application/json", "User-Agent": "monolith"}
@@ -59,12 +76,13 @@ def limit(agent):
     if key not in known:
         known[key] = 128000
         try:
-            request = urllib.request.Request(entry["base_url"].rstrip("/") + "/models", headers=headers)
+            headers = m.piece("anthropic").headers(headers) if entry.get("format") == "anthropic" else headers
+            request = urllib.request.Request(entry["base_url"].rstrip("/") + "/models" + "?limit=1000" * (entry.get("format") == "anthropic"), headers=headers)
             with urllib.request.build_opener(Line(entry)).open(request, timeout=5) as response:
                 rows = json.load(response)["data"]
             for row in rows:
                 if row.get("id") == entry["model"]:
-                    sizes = [row.get(k) for k in ("context_length", "max_model_len", "context_window", "n_ctx")]
+                    sizes = [row.get(k) for k in ("context_length", "max_model_len", "context_window", "n_ctx", "max_input_tokens")]
                     known[key] = next((int(size) for size in sizes if size), known[key])
         except Exception:
             pass
@@ -95,14 +113,15 @@ def explain(error, entry):
             said = data.get("message", data) if isinstance(data, dict) else data
         except Exception:  # not JSON, or this broke off too
             pass
-        said = str(said).strip()[:600]
+        said = str(said).strip().replace(secret(entry) or "\0", "…")[:600]  # some servers repeat the key
         long = error.code != 429 and (error.code == 413 or bool(re.search(  # 429 is a limit for a minute, not for the chat
             r"context.{0,20}(length|window|size)|too long|too many tokens|exceeds? .{0,30}context", said, re.I)))
         size = re.search(r"(?:maximum|max|limit)\D{0,40}(\d{4,})", said)
         if long and size:
             m.s.setdefault("limits", {})[entry["base_url"] + " " + entry["model"]] = int(size[1])
         word, plain = meaning(error.code, said)
-        plain += f" For another one, run {m.s['shipped'].parents[1] / 'setup'}." * (word == "key")
+        plain += f" For another one, run {m.s['shipped'].parents[1] / 'setup'}{'.cmd' * m.s['windows']}." * (word == "key")
+        plain += " Add some where the key is from, or take another model with /model." * (word == "credit")
         problem = fail(f"{plain} The model server answered {error.code}: {said or error.reason}".strip(), long,
                        not long and word != "credit" and (error.code in (408, 429) or error.code >= 500))
         after = str((error.headers or {}).get("Retry-After") or "")
@@ -156,6 +175,7 @@ class Line(urllib.request.HTTPSHandler, urllib.request.HTTPHandler):
 
 def read_stream(request, entry, out, stopped, line):
     """Runs in its own thread, so that stopping never waits for the network."""
+    read = m.piece("anthropic").Reader() if entry.get("format") == "anthropic" else lambda chunk: [chunk]
     try:
         with urllib.request.build_opener(line).open(request, timeout=600) as response:
             for row in response:
@@ -167,10 +187,43 @@ def read_stream(request, entry, out, stopped, line):
                 if row.startswith("{") or row.startswith("data:") and row[5:].strip() == "[DONE]":
                     return out.put(None)
                 if row.startswith("data:"):
-                    out.put(json.loads(row[5:]))
+                    for chunk in read(data := json.loads(row[5:])):
+                        out.put(chunk)
+                    if data.get("type") == "message_stop":
+                        return out.put(None)
         out.put(fail("The answer of the model broke off before its end.", passing=True, broken=True))
     except Exception as error:
-        out.put(explain(error, entry))
+        out.put(error if isinstance(error, ModelError) else explain(error, entry))
+
+
+def returned(messages, by):
+    """The messages as they are sent. What a model gave beside its words, its reasoning and signatures, goes back unchanged, but only to that model."""
+    out = []
+    for message in messages:
+        if back := message.get("back"):
+            message = {key: value for key, value in message.items() if key != "back"}
+            if back["by"] == by:
+                message.update(back["fields"])
+                if back["calls"]:
+                    message["tool_calls"] = [{**call, **more} for call, more in zip(message["tool_calls"], back["calls"])]
+        out.append(message)
+    return out
+
+
+def gather(kept, delta):
+    """Put together what a stream says beside its words, for each field that a provider may use."""
+    if delta.get("content_blocks"):
+        kept["content_blocks"] = delta["content_blocks"]
+    for name in ("reasoning_content", "reasoning"):
+        if isinstance(delta.get(name), str) and delta[name]:
+            kept[name] = kept.get(name, "") + delta[name]
+    for part in delta.get("reasoning_details") or []:
+        rows = kept.setdefault("reasoning_details", [])
+        last = rows[-1] if rows else {}
+        if not rows or any(last.get(key) != part.get(key) for key in ("type", "index")) or last.get("id") and part.get("id") not in (None, last["id"]):
+            rows.append(dict(part))
+        else:
+            last.update({key: (last.get(key) or "") + value if key in ("text", "summary", "data") else value for key, value in part.items() if value is not None})
 
 
 class Shown:
@@ -201,12 +254,14 @@ class Shown:
 def model(agent, messages, tools=None, show=True):
     """Send the messages, stream text and thoughts to the screen, return the assistant's message; "cut" in it: the last call is not whole."""
     entry, headers = settings(agent)
-    more = {key: value for key, value in entry.items() if key not in ("base_url", "model", "key_env", "context")}
-    body = {**more, "model": entry["model"], "messages": messages, "stream": True, "stream_options": {"include_usage": True}}
+    more = {key: value for key, value in entry.items() if key not in ("base_url", "model", "key_env", "context", "format")}
+    by, kept, url = entry["base_url"].rstrip("/") + " " + entry["model"], {}, entry["base_url"].rstrip("/") + "/chat/completions"
+    body = {**more, "model": entry["model"], "messages": returned(messages, by), "stream": True, "stream_options": {"include_usage": True}}
     if tools:
         body["tools"] = tools
-    request = urllib.request.Request(entry["base_url"].rstrip("/") + "/chat/completions",
-                                     json.dumps(body).encode(), headers)
+    if entry.get("format") == "anthropic":
+        url, headers, body = m.anthropic(entry, headers, body)
+    request = urllib.request.Request(url, json.dumps(body).encode(), headers)
     out, stopped, line = queue.Queue(), threading.Event(), Line(entry)
     threading.Thread(target=read_stream, args=(request, entry, out, stopped, line), daemon=True).start()
     text, calls, at, usage, finish, shown = "", [], {}, None, None, Shown(agent, show)
@@ -225,11 +280,12 @@ def model(agent, messages, tools=None, show=True):
                 raise chunk
             if chunk.get("error"):
                 said = chunk["error"].get("message", "") if isinstance(chunk["error"], dict) else chunk["error"]
-                raise fail(f"The model server reported: {said}", "context" in str(said))
+                raise fail(f"The model server reported: {str(said).replace(secret(entry) or chr(0), '…')}", "context" in str(said))
             usage = chunk.get("usage") or usage
             for choice in chunk.get("choices") or []:
                 finish = choice.get("finish_reason") or finish
                 delta = choice.get("delta") or choice.get("message") or {}
+                gather(kept, delta)
                 thought = delta.get("reasoning_content") or delta.get("reasoning")
                 if isinstance(thought, str) and thought:
                     shown.add("thought", thought)
@@ -244,6 +300,8 @@ def model(agent, messages, tools=None, show=True):
                         calls.append(call)  # some servers give every call the same index
                     call["id"] = part.get("id") or call["id"] or f"call_{time.time_ns()}"
                     call["function"]["name"] = function.get("name") or call["function"]["name"]
+                    if part.get("extra_content"):  # Google signs its calls there
+                        call["extra_content"] = {**call.get("extra_content", {}), **part["extra_content"]}
                     sent = function.get("arguments") or ""
                     call["function"]["arguments"] += sent if isinstance(sent, str) else json.dumps(sent)
                 if calls and show:
@@ -263,9 +321,14 @@ def model(agent, messages, tools=None, show=True):
         m.touch({"kind": "notice", "text": f"This answer is cut off: {why}.", "error": True}, agent)
         agent["notes"].append(f"Your last answer was cut off: {why}.")
         agent["failed"] = True
-    message = {"role": "assistant", "content": text}
+    message, signed = {"role": "assistant", "content": text}, [{"extra_content": call.pop("extra_content")} if "extra_content" in call else {} for call in calls]
     if calls and not agent["stop"]:
         message.update(tool_calls=calls, cut=finish == "length")
+    elif calls:  # they will not run, so nothing may go back that names them
+        signed, kept["content_blocks"] = [], []
+    fields = next(({name: kept[name]} for name in ("content_blocks", "reasoning_details", "reasoning_content", "reasoning") if kept.get(name)), {})  # they say the same
+    if fields or any(signed):
+        message["back"] = {"by": by, "fields": fields, "calls": signed if any(signed) else []}
     if show:
         size = (usage or {}).get("total_tokens") or len(json.dumps(messages)) // 4
         agent["percent"] = min(100, round(100 * size / limit(agent)))

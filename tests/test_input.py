@@ -1,6 +1,7 @@
 """Keys, writing, scrolling, commands, questions, and the light, without a terminal."""
-import pathlib
 import os
+import pathlib
+import re
 import tempfile
 import threading
 import time
@@ -8,6 +9,9 @@ import types
 import unittest
 import unittest.mock
 
+HERE = re.sub(r"(\s)", r"\\\1", pathlib.Path(__file__).resolve().as_posix().partition(":")[2])  # this file as "/a/b.py" on Windows: there on this drive, D: too
+TOP = "/" + HERE[1:].partition("/")[0]
+GONE = "nope" + os.urandom(6).hex()  # no folder has this name, on no disk
 PIECES = pathlib.Path(__file__).resolve().parents[1] / "monolith" / "pieces"
 MINE = "theme term keys draw composer menu status scroll frame selfdraw copy cells wrap splash config user highlight tail entry guard quit link short".split()
 
@@ -19,13 +23,14 @@ class Fake:
         self.sent, self.answers, self.copied = [], [], []
         blank = lambda: {"id": "a", "cwd": "/tmp", "model": "one", "busy": False, "started": 0, "percent": 0, "queue": [], "items": [], "question": None, "space": {}}
         spaces, self.did = {}, []  # what of the user's Python would run in a thread
-        self.s = {"ui": {}, "lock": threading.RLock(), "version": 0, "edits": 1, "agent": blank(), "home": pathlib.Path("/nowhere"), "local": threading.local(),
+        self.s = {"ui": {}, "lock": threading.RLock(), "version": 0, "windows": os.name == "nt", "edits": 1, "agent": blank(), "home": pathlib.Path("/nowhere"), "local": threading.local(),
                   "live": spaces, "source": {name: "" for name in MINE}, "tools": [], "bare": {"quit"}, "user": blank()}
         self._handle, self._function = lambda name: getattr(self, name), lambda name: spaces[name][name]
         self.piece = lambda name: types.SimpleNamespace(**spaces[name])
         for name in MINE:
             space = spaces[name] = {"m": self}
-            exec(compile((PIECES / (name + ".py")).read_text(), name, "exec"), space)
+            own = PIECES.parent / "windows" / (name + ".py")
+            exec(compile((own if os.name == "nt" and own.exists() else PIECES / (name + ".py")).read_text("utf-8"), name, "exec"), space)
             setattr(self, name, space[name])
         spaces["user"].update(_work=self.work, threading=types.SimpleNamespace(current_thread=int, main_thread=int, Thread=lambda target, args, daemon: types.SimpleNamespace(start=lambda: target(*args))))
         self.piece("attempt") if "attempt" in spaces else spaces.update(attempt={"blank": lambda agent: {"kind": "try", "calls": []}}, model={"fail": ValueError})
@@ -126,7 +131,7 @@ class Writing(unittest.TestCase):
 
     def test_a_key_that_comes_in_two_parts(self):
         m, came = Fake(), [b"\x1b", b"", b"[A", b"\x1b", b"", b"", b""]
-        m.term = lambda do, arg=None: (80, 24) if do == "size" else (time.sleep(0.03), came.pop(0) if came else b"")[1] if do == "read" else None
+        m.term = lambda do, arg=None: (80, 24) if do == "size" else (time.sleep(0.03 if len(came) < 4 else 0), came.pop(0) if came else b"")[1] if do == "read" else None
         got, event = [], m.frame.__globals__["event"]
         m.frame.__globals__["event"] = lambda ui, one: got.append(one)
         for _ in range(7):
@@ -539,6 +544,7 @@ class Scroll(unittest.TestCase):
         self.assertTrue(any("2 new messages " in line for line in self.show()))
 
 
+@unittest.skipIf(os.name == "nt", "there it would really open them; test_windows has its own")
 class Names(unittest.TestCase):
     """The name of a file under the mouse: its path is shown, a click opens it."""
 
@@ -573,7 +579,7 @@ class Names(unittest.TestCase):
 
     def test_hover(self):
         plain = self.over([["  I made demo.html. Done", "text"]], 4)
-        self.assertNotIn(self.folder, plain[-1])
+        self.assertNotIn("demo.html", plain[-1])
         self.assertEqual(self.lines(), "")
         self.assertIn("/demo.html", self.over([["  I made demo.html. Done", "text"]], 10, )[-1])
         self.assertEqual(self.lines(), "demo.html")
@@ -622,11 +628,27 @@ class Commands(unittest.TestCase):
 
     def test_quit_from_everywhere(self):
         for before in (b"", b"/resume\r" + b"\x7f" * 8, b"/tools\r", b"/tools sh\r", b"/help\r", b"/model\r", b"/undo\r", b"/resume\rfix\x15",
-                       b"\x0b\x15", b"/resume\r\x1b", b"\x0b\x1b", b"/mo\t", b"/tools\r\x1b[B\r\x1b", b"/nope\r\x15", b"see @\x15", b"/\x1b", b"/model two\r"):
+                       b"\x0b\x15", b"/resume\r\x1b", b"\x0b\x1b", b"/mo\t", b"/tools\r\x1b[B\r\x1b", f"/{GONE}\r\x15".encode(), b"see @\x15", b"/\x1b", b"/model two\r"):
             m = Fake()
             m.type(before)
             m.type(b"/quit\r")
             self.assertTrue(m.s.get("quit"), before)
+
+    def test_every_word_for_leaving(self):
+        for typed in (b"exit\r", b"quit\r", b" quit \r", b"/exit\r", b"/exit()\r", b"/quit\r", b"/quit()\r", b"\x04", b"some words\x15\x04"):
+            m = Fake()
+            m.type(typed)
+            self.assertEqual((m.s.get("quit"), m.sent, m.did, m.text), (True, [], [], ""), typed)
+        for typed in (b"quit smoking: write a plan\r", b"how do I exit vim?\r", b"words\x04", b"words\x01\x04"):
+            m = Fake()
+            m.type(typed)
+            self.assertFalse(m.s.get("quit"), typed)
+
+    def test_the_first_screen_says_how_to_leave(self):
+        m = Fake()
+        self.assertIn("/quit to leave", "".join(m.screen()))
+        m.touch({"kind": "user", "text": "x"})
+        self.assertNotIn("/quit to leave", "".join(m.screen()))
 
     def test_complete_and_run(self):
         m = Fake()
@@ -642,9 +664,9 @@ class Commands(unittest.TestCase):
 
     def test_unknown(self):
         m = Fake()
-        m.type(b"/nope\r")
-        self.assertEqual((m.text, m.sent), ("/nope", []))
-        self.assertIn("There is no nope.", m.said)
+        m.type(f"/{GONE}\r".encode())
+        self.assertEqual((m.text, m.sent), ("/" + GONE, []))
+        self.assertIn(f"There is no {GONE}.", m.said)
         m.type(b"\x7f")
         self.assertEqual(m.said, "")
         m.type(b"\x15/resume zzz\r")
@@ -652,10 +674,12 @@ class Commands(unittest.TestCase):
         self.assertIn("Nothing matches “zzz”", m.said)
 
     def test_a_path_that_is_there_is_a_message(self):
-        m = Fake()
+        m, there = Fake(), ("/usr/bin is a folder", "/etc/hosts", "/etc, what is it?", r"C:\Windows is a folder", r"\\server\share\a.txt")
+        if os.name == "nt":
+            there = (f"{TOP} is a folder", HERE, f"{TOP}, what is it?", *there[3:])
         with tempfile.TemporaryDirectory() as folder:
             pathlib.Path(folder, "my song.mp3").touch()
-            for text in ("/usr/bin is a folder", "/etc/hosts", "/etc, what is it?", f"{folder}/my\\ song.mp3 what is this", f"'{folder}/my song.mp3'"):
+            for text in (*there, f"{folder}/my\\ song.mp3 what is this", f"'{folder}/my song.mp3'"):
                 m.type(text.encode())
                 self.assertFalse({c[1] for line in m.grid for c in line} & {"tool", "number", "string"}, text)  # it looks like a message
                 m.type(b"\r")
@@ -671,7 +695,7 @@ class Commands(unittest.TestCase):
     def test_the_disk_is_asked_once_for_a_word(self):
         m, asked, there = Fake(), [], os.path.exists
         with unittest.mock.patch("os.path.exists", lambda path: asked.append(path) or there(path)):
-            m.type(b"/nowhere and")
+            m.type(f"/{GONE} and".encode())
             asked.clear()
             m.type(b" more words")
             m.screen(passes=5)
@@ -679,12 +703,19 @@ class Commands(unittest.TestCase):
 
     def test_what_is_no_python_stays_with_a_word_about_it(self):
         m = Fake()
-        for text, said in (("/new ideas for the parser", "/new takes nothing after it."), ("/qiut", "Did you mean /quit?"), ("/qiut()", "Did you mean /quit?"), ("/nope was not there", "There is no nope."),
+        for text, said in (("/new ideas for the parser", "/new takes nothing after it."), ("/qiut", "Did you mean /quit?"), ("/qiut()", "Did you mean /quit?"), (f"/{GONE} was not there", f"There is no {GONE}."),
                            ("/x = = 5", "Not Python yet: invalid syntax."), ("/copy", "There is no answer to copy yet."), ("/x = 1\ny = = 2", "in line 2.")):
             m.type(text.replace("\n", "\x1b[13;2u").encode() + b"\r")
             self.assertEqual((m.text, m.sent, m.did), (text, [], []))
             self.assertIn(said, m.said)
             m.type(b"\x03")
+        for text, says in (("/usr/x is broken, why?", True), ("/fix the bug in main.py", True), ("/help me", True), ("/what can you do", True), ("/x = = 5", False), ("/clear", False), ("/tools", False)):
+            m.type(text.encode() + b"\r")
+            self.assertEqual("For a message, put a space in front." in m.said, says, (text, m.said))
+            self.assertLessEqual(len(m.said), 72)
+            m.type(b"\x15\x1b")
+        m.type(b" /usr/x is broken\r")
+        self.assertEqual(m.sent.pop(), " /usr/x is broken")
         self.assertEqual((m.opened, m.s.get("quit")), ([], None))
         m.type(b"/model that is faster please\r")
         self.assertEqual((m.text, m.s["agent"]["model"]), ("/model that is faster please", "one"))
@@ -694,7 +725,7 @@ class Commands(unittest.TestCase):
             m = Fake()
             agent = m.s["agent"]
             agent.update(busy=True, queue=["and then this"])
-            m.stop = lambda who=agent, wait=0: who is agent and (m.sent.append("STOPPED"), agent.update(busy=False))
+            m.stop = lambda who=agent, wait=0: who is agent and agent["busy"] and (m.sent.append("STOPPED"), agent.update(busy=False))
             m.type(command)
             self.assertEqual((m.sent, m.opened, m.text), (["STOPPED"], [opened], "and then this"))
             self.assertIn("was stopped", m.said)
@@ -875,8 +906,9 @@ class Question(unittest.TestCase):
         m.ui["ask"]["since"] -= 5
         m.type(b"\r\t\x1b[B")
         self.assertEqual(m.answers, [])
-        m.type(b"/tmp a b.txt\r")  # a path that is there
-        self.assertEqual((m.answers, m.text, m.sent), (["/tmp a b.txt"], "", []))
+        path = f"{TOP} a b.txt" if os.name == "nt" else "/tmp a b.txt"  # a path that is there
+        m.type(path.encode() + b"\r")
+        self.assertEqual((m.answers, m.text, m.sent), ([path], "", []))
 
     def test_how_long_a_yes_counts(self):
         m, kept = Fake(), {"models": {"one": {}}}

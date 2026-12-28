@@ -16,7 +16,7 @@ HELP = """/                     Python, with every tool and part by name: /quit,
 <S-Up>, <S-Down>      select rows of the chat, <C-c> copies them
 <PageUp>, <PageDown>  scroll; <Home> and <End> go to the first and the latest message
 <C-z>, <M-z>          undo and redo in the text box
-<C-c> twice           quit; the chat and your unsent text are saved"""
+/quit, <C-d>          quit, also <C-c> twice; the chat and your unsent text are saved"""
 
 
 # ---- the level ----
@@ -28,7 +28,7 @@ def _me():
         m.s["user"] = m.new_agent(show=False)
     space = m.s["user"]["space"]
     space.setdefault("__name__", "__python__")
-    space.setdefault("__builtins__", {}).update({**vars(builtins), **{name: m._handle(name) for name in m.s["source"]}, **_own(), "m": m})
+    space.setdefault("__builtins__", {}).update({**vars(builtins), **{name: m._handle(name) for name in m.s["source"]}, **_own(), "exit": m._handle("quit"), "m": m})
     last = next((x for x in reversed(m.s["agent"]["items"]) if x["kind"] == "text" or x.get("own")), {})
     if last.get("kind") == "text":
         space["_"] = last["text"]
@@ -80,7 +80,12 @@ def _working():
 
 
 def _wrong(code):
-    """Why this cannot run, in one short line, or None."""
+    """Why this cannot run, in one short line, or None. Words after the first one look like a message."""
+    why, words = _why(code), re.match(r"\S+ +[^\W\d]", code) and "\n" not in code
+    return why if not why or not words or why.startswith("Write it") else re.sub(r" Type / to.*| in line \d+\.$", "", why) + " For a message, put a space in front."
+
+
+def _why(code):
     name, rest = re.match(r"(\w*)(.*)", code, re.S).groups()
     try:
         broken = ast.parse(code) and None
@@ -269,8 +274,9 @@ def _switch(chat):
     works = [one for one in (m.s["user"], agent) if one["busy"] and one is not getattr(m.s["local"], "agent", None)]
     with m.s["lock"]:
         waiting, agent["queue"][:] = list(agent["queue"]), []
-    for one in works:
-        m.stop(one, 2)
+    for wait in (0, 3):  # both at once; 3 seconds are longer than attempt needs to give up
+        for one in works:
+            m.stop(one, wait)
     if any(one["busy"] for one in (*works, agent)):
         agent["queue"][:0] = waiting
         raise m.piece("model").fail("The agent is still stopping. Please try again in a moment.")

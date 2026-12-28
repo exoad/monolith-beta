@@ -6,7 +6,7 @@ import subprocess
 import sys
 import time
 
-WORD = re.compile(r"""[^\s"'`(),:;=<>\[\]{}|│└]*[^\s"'`(),:;=<>\[\]{}|│└.!?]""")
+WORD = re.compile(r"""(?:[A-Za-z]:(?=[\\/]))?[^\s"'`(),:;=<>\[\]{}|│└]*[^\s"'`(),:;=<>\[\]{}|│└.!?]""")
 SAFE = set("html htm pdf txt md csv tsv json log rtf svg png jpg jpeg gif webp heic bmp tiff mp3 m4a wav flac ogg opus aac mp4 m4v mov mkv webm avi docx xlsx pptx odt ods odp epub".split())  # never runs as a program
 
 
@@ -15,11 +15,12 @@ def find(name):
     (head, cut, tail), items, cwd = name.partition("…"), m.s["agent"]["items"], m.s["agent"].get("cwd") or os.getcwd()
     if not re.search(r"[./]", name) or cut and not tail:
         return None
+    name, tail, plain = name.replace(os.sep, "/"), tail.replace(os.sep, "/"), lambda p: p.replace(os.sep, "/")
     said = [f["path"] for it in reversed(items) for f in it.get("files") or ()]
     said += [x for it in reversed(items) for c in (it, *(it.get("calls") or ())) for x in ((c.get("diff") or {}).get("path"), c.get("result"), c.get("output"))]
     last = (tail or name).rpartition("/")[2]
     full = lambda path: os.path.normpath(os.path.join(cwd, os.path.expanduser(path.strip())))
-    fits = lambda p: p.endswith(tail) and m.short(p).startswith(head) if cut else p.endswith("/" + name)
+    fits = lambda p: plain(p).endswith(tail) and m.short(p).startswith(head) if cut else plain(p).endswith("/" + name)
     return next((p for p in (full(name), *filter(fits, (full(p) for p in said if isinstance(p, str) and p.rstrip().endswith(last)))) if os.path.isfile(p)), None)
 
 
@@ -43,15 +44,17 @@ def link(row, column):
 
 def show(path):
     """Opens a file. Of what could run as a program only the folder; from another computer the path is copied."""
-    mac, env = sys.platform == "darwin", os.environ
-    path, opener = os.path.realpath(path), shutil.which("open" if mac else "xdg-open")
-    safe = path.rpartition(".")[2].lower() in SAFE and not os.access(path, os.X_OK)
-    here = opener and not (env.get("SSH_CONNECTION") or env.get("SSH_TTY")) and (mac or env.get("DISPLAY") or env.get("WAYLAND_DISPLAY"))
+    mac, windows, env = sys.platform == "darwin", m.s["windows"], os.environ
+    path, opener = os.path.realpath(path), windows or shutil.which("open" if mac else "xdg-open")
+    safe = path.rpartition(".")[2].lower() in SAFE and (windows or not os.access(path, os.X_OK))
+    here = opener and not (env.get("SSH_CONNECTION") or env.get("SSH_TTY")) and (mac or windows or env.get("DISPLAY") or env.get("WAYLAND_DISPLAY"))
     say = ("Opening " if safe else "Opening the folder of ") + os.path.basename(path) if here else "It cannot be opened from here. Its path is copied."
     if (m.s["ui"].get("say") or [""])[0] == say:
         return  # the second half of a double click
     m.s["ui"]["say"] = say, time.monotonic() + 2
     if not here:
         return m.clipboard(path)
+    if windows:
+        return os.startfile(path if safe else os.path.dirname(path))
     what = [path] if safe else ["-R", path] if mac else [os.path.dirname(path)]
     subprocess.run(["/bin/sh", "-c", '"$@" >/dev/null 2>&1 &', "sh", opener, *what], stdin=subprocess.DEVNULL, start_new_session=True)  # not a child: /stop leaves it alone

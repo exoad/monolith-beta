@@ -1,5 +1,5 @@
 """Finds, runs, changes and undoes every piece, itself included."""
-import builtins, functools, linecache, os, re, sys, threading
+import builtins, functools, linecache, os, re, sys, threading, time
 from importlib.machinery import SourceFileLoader
 from pathlib import Path
 
@@ -19,7 +19,9 @@ class Piece:
         try:
             return self.m.s["live"][self.name][attr]
         except KeyError:
-            raise AttributeError(f"piece {self.name} has no {attr}") from None
+            old = self.m._changed(self.name) and re.search(rf"^(def |class )?{attr}\b", self.m.s["base"].get(self.name) or "", re.M)
+            raise AttributeError(f"piece {self.name} has no {attr}" + f". Your own {self.name} does not fit this version of Mono: mono --safe starts without it, "
+                                 f"mono remove {self.name} takes the new one." * bool(old)) from None
 
 
 class Rows(list):
@@ -40,7 +42,7 @@ class Live(dict):
         s = self.m.s
         if name not in s["source"]:
             raise KeyError(name)
-        space = self.setdefault(name, self.m._build(name, s["source"][name], s["shipped"] / (name + ".py")))
+        space = self.setdefault(name, self.m._build(name, s["source"][name], self.m._shipped(name)))
         self.m._handle(name)
         return space
 
@@ -71,6 +73,11 @@ class Monolith:
             return self.s["live"][name][name]
         except KeyError:
             raise AttributeError(f"there is no piece named {name!r}; m.pieces() lists them") from None
+
+    def _shipped(self, name):
+        """The file of a shipped piece. On Windows those in windows/ stand in for the ones of the same name."""
+        own = self.s["windows"] and self.s["shipped"].with_name("windows") / (name + ".py")
+        return own if own and own.exists() else self.s["shipped"] / (name + ".py")
 
     def _stored(self, name):
         return self.s["home"] / "pieces" / (name + ".py")
@@ -158,7 +165,7 @@ class Monolith:
         for other in self.s["bare"] if name not in self.s["base"] else ():
             if other != "m" and not hasattr(builtins, other):
                 space[other] = self._handle(other)
-        if path and path.parent == self.s["shipped"] and path.read_text() == source:  # else an update came while this runs
+        if path and path == self._shipped(name) and path.read_text() == source:  # else an update came while this runs
             code = SourceFileLoader(name, str(path)).get_code(name)  # compiled once, then kept in __pycache__
         else:
             code = compile(source, str(path or f"<piece {name}>"), "exec")
@@ -191,7 +198,13 @@ class Monolith:
         path.parent.mkdir(parents=True, exist_ok=True)
         new = path.with_name(f"{path.name}.{os.getpid()}.{threading.get_ident()}.new")
         new.write_text(text)
-        new.replace(path)
+        for wait in (0.05, 0.3, 1, 0) if self.s["windows"] else (0,):  # there it fails while another program reads the file
+            try:
+                return new.replace(path)
+            except PermissionError:
+                if not wait:
+                    raise
+                time.sleep(wait)
 
     def _store(self, name, source):
         path, own = self._stored(name), (None, source, self.s["base"].get(name), self.s["seen"].get(name))
@@ -362,6 +375,7 @@ def loader(m):
             del m.__dict__[name]
         m.__class__ = Monolith
         return
+    s.setdefault("windows", os.name == "nt")
     private_terminal(s)
     s.update(live=Live(m), source={}, base={}, seen={}, skipped={}, bare=set(), tools=[], pending=[], version=0, edits=0, count=0,
              lock=threading.RLock(), local=threading.local(), agent=None, quit=False)
@@ -375,8 +389,10 @@ def loader(m):
 
 def load_all(m, s):
     """The sources of all shipped pieces; then the changed ones and the agent's tools from the store, which run at once."""
-    for path in sorted(s["shipped"].glob("*.py")):
-        s["base"][path.stem] = s["source"][path.stem] = s["seen"][path.stem] = path.read_text()
+    for path in [*sorted(s["shipped"].glob("*.py")), *(s["shipped"].with_name("windows").glob("*.py") if s["windows"] else ())]:
+        source = path.read_text()
+        if "\nOPTIONAL = True" not in source or (s["home"] / path.stem).exists():  # an extra that the user chose in setup
+            s["base"][path.stem] = s["source"][path.stem] = s["seen"][path.stem] = source
     stored = {p.stem: p for p in sorted((s["home"] / "pieces").glob("*.py"))}
     if "--safe" in sys.argv:
         off, tools = sorted(set(stored) & set(s["base"])), len(set(stored) - set(s["base"]))
@@ -399,3 +415,9 @@ def load_all(m, s):
             s["skipped"][name] = f"{type(error).__name__}: {error}"
             s["pending"].append((f"The stored {name} was skipped ({s['skipped'][name]}).", True))
     m._listed()
+    hidden = [path for name, path in stored.items() if name in s["base"] and s["screen"] and path.stat().st_mtime < m._shipped(name).stat().st_mtime]
+    if hidden:  # an update brought a newer one; told once, since the own one counts as newer from then on
+        names = [path.stem for path in hidden]
+        s["pending"].append((f"Your own {', '.join(names)} hide{'s' * (len(names) == 1)} what an update has brought. /m.remove(\"{names[0]}\") takes the new one.", False))
+        [os.utime(path) for path in hidden]
+    [s["live"][name] for name in s["base"] if "\nOPTIONAL = True" in s["base"][name]]  # extras run at once, like the stored ones

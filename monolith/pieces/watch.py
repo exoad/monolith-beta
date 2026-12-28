@@ -5,7 +5,7 @@ import importlib._bootstrap_external as importer
 LIMIT = 1_000_000
 PROGRAMS = {"subprocess.Popen", "os.system", "os.exec", "os.posix_spawn"}
 FILES = {"os.remove", "os.rmdir", "os.rename", "os.truncate", "os.mkdir", "shutil.rmtree", "shutil.move", "shutil.copyfile"}
-WRAPPERS = {("piece.watch", "owned"), ("piece.watch", "begun"), ("piece.watch", "system")}  # they stand around the agent's own calls
+WRAPPERS = {("piece.watch", "owned"), ("piece.watch", "begun"), ("piece.watch", "system"), ("piece.watch", "copied")}  # they stand around the agent's own calls
 
 
 def changes(old, new, around=2):
@@ -65,7 +65,7 @@ def own_folder():
     if os.path.basename(above).startswith("monolith-"):
         above = os.path.dirname(above)
     folder = tempfile.mkdtemp(prefix="monolith-", dir=above)
-    tempfile.tempdir = os.environ["TMPDIR"] = m.s["temp"] = folder
+    tempfile.tempdir = os.environ["TMPDIR"] = os.environ["TEMP"] = os.environ["TMP"] = m.s["temp"] = folder
 
     def leave():
         try:
@@ -98,11 +98,11 @@ def follow(local):
     def begun(process, *args, **kwargs):
         own = getattr(local, "item", None) is not None and not {"preexec_fn", "process_group"} & set(kwargs)
         if own:
-            kwargs.setdefault("start_new_session", True)
+            kwargs = {**m.piece("programs").APART, **{name: value for name, value in kwargs.items() if value is not None}}
         begin(process, *args, **kwargs)
-        if own and kwargs["start_new_session"]:  # stopping finds what it started by its group
+        if own and kwargs.get("start_new_session", True):
             local.agent.setdefault("groups", set()).add(process.pid)
-            m.s.setdefault("groups", {})[process.pid] = str((*args, kwargs.get("args"))[0])
+            m.piece("programs").follow(process, str((*args, kwargs.get("args"))[0]))
 
     shell = os.system
 
@@ -112,6 +112,15 @@ def follow(local):
         code = subprocess.call(command, shell=True)
         return code << 8 if code >= 0 else -code
     threading.Thread.start, subprocess.Popen.__init__, os.system = started, begun, system
+    if m.s["windows"]:
+        import _winapi
+        copy = getattr(_winapi, "CopyFile2", None)
+
+        def copied(source, target, *more):  # from Python 3.12 on shutil.copy2 uses it, and it tells no hook
+            sys.audit("shutil.copyfile", source, target), sys.audit("open", target, "w", 0)
+            return copy(source, target, *more)
+        if copy:
+            _winapi.CopyFile2 = copied
 
 
 def mine():
@@ -134,7 +143,7 @@ def install():
     m.s["hooked"], local = True, m.s["local"]
     own_folder()
     follow(local)
-    for name in ("ask", "attempt", "circle", "config", "guard", "kept", "make", "model", "record"):
+    for name in ("ask", "attempt", "circle", "config", "guard", "programs", "kept", "make", "model", "record"):
         m._function(name)  # loaded now, so that the hook does not load them in the middle of other code
     events = {"open", "compile", *FILES, *PROGRAMS}
 
@@ -196,14 +205,14 @@ def watch(event, args):
         if reader := m.guard(command, event, args):
             m.piece("kept").program(reader)
         if not local.call:
-            command = command.removeprefix("/bin/sh -c ")
+            command = m.piece("powershell").told(command) if m.s["windows"] else command.removeprefix("/bin/sh -c ")
             local.item["calls"].append(m.piece("record").started("run", m.piece("attempt").written("run", [command], {})))
             m.touch()
         return
     if not isinstance(args[0], (str, bytes, os.PathLike)):
         return
     shown = os.fsdecode(args[0])
-    if shown == "/dev/tty":
+    if shown == "/dev/tty" or m.s["windows"] and shown.upper() in ("CON", "CONIN$", "CONOUT$"):
         error = OSError("The terminal belongs to the screen. Pass what is needed as an argument, or ask().")
         error.words = "no terminal"
         raise error

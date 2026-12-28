@@ -10,5 +10,5 @@ def send(text, agent=None):
             agent["queue"].append(text)
             m.touch()
             return
-        agent["busy"] = True
+        agent.update(busy=True, stop=False)
     threading.Thread(target=m.turn, args=(agent, text), daemon=True).start()

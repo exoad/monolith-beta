@@ -7,7 +7,7 @@ def status(width):
     """The always-visible line: returns (left, right), two short texts. Add to left to always show something. Runs every frame: keep it quick."""
     agent, home = m.s["agent"], os.path.expanduser("~")
     folder = str(agent.get("cwd") or "")
-    if (folder + "/").startswith(home + "/"):
+    if (folder + os.sep).startswith(home + os.sep):
         folder = "~" + folder[len(home):]
     if len(folder) > max(16, width // 2):
         folder = "…/" + os.path.basename(folder)
@@ -22,4 +22,4 @@ def status(width):
     if does:
         return left, does
     percent = int(agent.get("percent") or 0)
-    return left, "%d%%" % percent if percent >= 5 else ""
+    return left, "%d%%" % percent if percent >= 5 else "/quit to leave" if not agent.get("items") and width >= len(left) + 30 else ""

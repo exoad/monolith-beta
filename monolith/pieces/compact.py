@@ -9,7 +9,7 @@ def middle(text, limit):
 
 
 def size(messages):
-    return len(json.dumps(messages)) // 4
+    return len(json.dumps([x.get("back", {}).get("fields", {}).get("content_blocks") or x for x in messages])) // 4  # these hold the words too
 
 
 def alive(agent):
@@ -31,6 +31,7 @@ def shorten(messages, hard):
                 if len(wanted["code"]) > 2000:
                     wanted["code"] = middle(wanted["code"], 1000)
                     call["function"]["arguments"] = json.dumps(wanted)
+                    message.get("back", {}).get("fields", {}).pop("content_blocks", None)  # it would send the long one
             except (ValueError, KeyError, TypeError):
                 pass
     for message in messages[-4:] if hard else []:

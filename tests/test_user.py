@@ -6,6 +6,9 @@ import test_core
 from test_core import boot, py
 
 
+GO = "while not os.path.exists('go'): time.sleep(0.01)"  # code that waits for the test, not for a time
+
+
 class User(unittest.TestCase):
     play = test_core.Core.play
 
@@ -73,19 +76,23 @@ class User(unittest.TestCase):
         self.assertEqual([x["text"] for x in self.agent["items"] if x["kind"] == "user"], ["go"])
 
     def test_beside_the_work_and_esc(self):
-        self.ready(py("import time; time.sleep(1.2); print('done')"), "ok", py("import time; time.sleep(9)"))
+        self.ready(py(f"import os, time\n{GO}\nprint('done')"), "ok", py("import time; time.sleep(9)"))
         self.type("work\r", False)
         self.until(lambda: any(x.get("running") for x in self.agent["items"]))
         self.type("/2 ** 10\r", False)
         self.until(lambda: any(x["kind"] == "try" and x["output"] == "1024" for x in self.agent["items"]))
         self.type("/while True: pass\r", False)
-        time.sleep(0.3)
+        self.until(lambda: self.agent["items"][-1]["code"] == "while True: pass")
+        self.type("\x1b", False)
+        self.until(lambda: not self.m.s["user"]["busy"])
         self.assertTrue(self.agent["busy"])
-        mine = self.type("\x1b")
+        open("go", "w").close()
+        self.until(lambda: not self.agent["busy"])
+        mine = next(x for x in reversed(self.agent["items"]) if x.get("own"))
         self.assertEqual((mine["result"], self.agent["items"][-1]["stopped"]), ("stopped", False))
         self.assertEqual([x["output"] for x in self.agent["items"] if x["kind"] == "try" and not x.get("own")], ["done"])
         self.type("/agent('sleep')\r", False)  # whoever is stopped stops the one it waits for
-        self.until(lambda: self.agent["items"][-1].get("running") and not self.agent["items"][-1].get("own") and not self.agent["items"][-1].get("writing"))
+        self.until(lambda: (self.agent["items"] or [{}])[-1].get("running") and not self.agent["items"][-1].get("own") and not self.agent["items"][-1].get("writing"))
         self.type("\x1b")
         self.assertTrue(self.agent["items"][-1]["stopped"])
 
@@ -142,14 +149,14 @@ class User(unittest.TestCase):
         m = self.ready(py("import time; time.sleep(0.5)"), "ok")
         self.type("/x = 1\r")
         self.assertEqual(m.sessions()[0]["title"], "/x = 1")
-        self.type("/import time; time.sleep(1.5); 'late'\r", False)  # still runs when what follows it is written
-        self.until(lambda: self.agent["items"][-1].get("running"))
+        self.type(f"/import os, time\n{GO}\n'late'\r".replace("\n", "\x1b[13;2u"), False)  # still runs when what follows it is written
+        self.until(lambda: (self.agent["items"] or [{}])[-1].get("running"))
         self.type("go\r", False)
-        self.until(lambda: self.agent["items"][-1]["kind"] == "done")
+        self.until(lambda: (self.agent["items"] or [{}])[-1]["kind"] == "done")
         again = m.new_agent(self.agent["id"], show=False)
         self.assertEqual([x["kind"] for x in again["items"] if x["kind"] != "thought"], ["try", "user", "try", "text", "done"])
-        self.until(lambda: not m.s["user"]["busy"])
-        time.sleep(0.1)
+        open("go", "w").close()
+        self.until(lambda: m.new_agent(self.agent["id"], show=False)["items"][-1].get("output"))
         again = m.new_agent(self.agent["id"], show=False)
         self.assertEqual((again["items"][-1]["output"], again["messages"]), ("late", self.agent["messages"]))
 
@@ -162,7 +169,7 @@ class User(unittest.TestCase):
             self.assertEqual([f"line {i}." in self.shown() for i in range(16)], [True] * 16)
         self.type("/moon(90)\r")
         rows = lambda: ["".join(s[0] for s in r["spans"]) for r in m.transcript(80)]
-        self.shown()
+        m.frame("draw", 80, 24), self.shown()  # a window that became taller
         self.assertIn("  └ 57 more", rows())
         self.assertIn("  │ line 32.", rows())
         self.assertNotIn("  │ line 33.", rows())
@@ -323,7 +330,7 @@ class User(unittest.TestCase):
     def test_programs_belong_to_who_started_them(self):
         m = self.ready(py("import time; time.sleep(9)"))
         self.type("go\r", False)
-        self.until(lambda: self.agent["items"][-1].get("running"))
+        self.until(lambda: (self.agent["items"] or [{}])[-1].get("running"))
         self.type("/sh('sleep 1; echo whole')\r", False)
         time.sleep(0.3)
         self.assertEqual(m.programs(), [])

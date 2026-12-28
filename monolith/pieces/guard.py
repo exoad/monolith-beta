@@ -1,13 +1,13 @@
 """Decides what the user is asked about before it happens. It goes by the words of a command: no sandbox."""
-import glob, os, re, shlex, sys
+import fnmatch, glob, os, re, shlex, subprocess, sys
 
 KINDS = [
-    ("install software", r"\b(pip3?|uv|pipx|conda|gem|cargo|brew|port|apt(-get)?|dnf|yum|npm|pnpm|yarn)\s+(-\S+\s+)*"
+    ("install software", r"\b(pip3?|uv|pipx|conda|gem|cargo|brew|port|apt(-get)?|dnf|yum|zypper|apk|snap|flatpak|npm|pnpm|yarn)\s+(-\S+\s+)*"
      r"(install|i|add|upgrade|update|tap|reinstall)\b|\buv pip install|(curl|wget)\b[^|]*\|\s*(sudo\s+)?(ba|z)?sh\b"
-     r"|\bself-update\b|\b(yt-dlp|youtube-dl|gallery-dl)\s+(-U|--update)\s*$"),
+     r"|\bpacman\s+-S(?![sil])|\bself-update\b|\b(yt-dlp|youtube-dl|gallery-dl)\s+(-U|--update)\s*$"),
     ("read browser cookies, passwords or keys", r"cookies-from-browser|/Cookies(?![.\w])|cookies\.sqlite|Login Data"
      r"|logins\.json|\bsecurity\s+(find|dump|export)|Keychains?/|(?<!\w)\.ssh(?!/(known_hosts|config|[\w.@-]*\.pub\b)|[\w.-])|\bid_(rsa|ed25519)(?!\w*\.pub\b)"
-     r"|\.aws/credentials|\.netrc|\.config/gh/hosts|\bgh\s+auth\s+token"),
+     r"|\.aws/credentials|\.netrc|\.config/gh/hosts|\bgh\s+auth\s+token|\bsecret-tool\s|/keyrings/"),
     ("use administrator rights", r"(^|[;&|\s])(sudo|su|doas)\s"),
     ("change what others use, or what nobody can bring back",
      r"\bgit\b[^;&|\n]*\spush\b[^;&|\n]*\s(-\w*[fd]\w*\b|--(force|mirror|delete|prune)|[+:]\w)"
@@ -15,12 +15,13 @@ KINDS = [
      r"|\b(terraform|tofu)\s[^;&|\n]*\b(destroy|apply)\b|\brsync\s[^;&|\n]*--(del|remove)[^;&|\n]*\s[^\s/]+:"
      r"|\bmkfs|\bdiskutil\s+(\w+\s+)?(erase|partition|delete)|\bof=/dev/(r?disk|sd|nvme)"),
     ("change your shell or your scheduled jobs", r"(^|[;&|\s])crontab\b(?!\s+-l)|(>|\btee\s|\bsed\s+-i)[^;&|\n]*"
-     r"[\s/~>]\.(zshrc|zprofile|zshenv|zlogin|bashrc|bash_profile|bash_login|profile)\b|(>|\bcp\s|\bmv\s)[^;&|\n]*/LaunchAgents/"),
+     r"[\s/~>]\.(zshrc|zprofile|zshenv|zlogin|bashrc|bash_profile|bash_login|profile)\b|(>|\bcp\s|\bmv\s)[^;&|\n]*/(LaunchAgents|systemd/user|\.config/autostart)/|\bsystemctl\s[^;&|\n]*\b(enable|disable|mask)\b"),
     ("leave a program running", r"(^|[;&|\s])(nohup|setsid|disown)\s|\s&\s"),
 ]
 SECRET = re.compile(r"(?:^|\b(?:cat|bat|less|more|head|tail|grep|rg|sed|awk|source|base64|scp|curl)\s[^|;&>\n]*?|<\s*|(?:^|\s)\.\s+)"
                     r"(?P<path>[^\s'\"@=]*\.env(?:\.(?!example|sample|template)\w+)?)(?![\w.])")
 CACHES = re.compile(r"/(__pycache__|\.cache|Library/Caches)/")
+NUL = re.compile(r"(?i)(^|[\\/])nul:?$")  # no file, though Windows says that it is there in every folder; each sh() opens it
 SAID = {"delete": "Delete", "overwrite": "Overwrite", "move": "Move away", "undo": "Throw away the unsaved work"}
 UNTIL = {"message": "until your next message", "once": "for one step only", "chat": "for the whole chat"}
 SHELLS = {"sh", "bash", "zsh", "dash", "ksh"}
@@ -28,7 +29,6 @@ VERBS = {**dict.fromkeys(("rm", "rmdir", "unlink", "trash", "shred", "srm"), "de
 BEFORE = set("if then else elif do while until ! { } done fi sudo doas env nice timeout nohup command exec time setsid export local declare".split())
 DELETES = re.compile(r"\b(rm|rmdir|unlink|shred|srm|trash|truncate|mv|rmtree|removedirs|rmSync|unlinkSync)\b"
                      r"|\bos\.(remove|rename|replace)\b|(?<![.\w])remove\(|\.rename\(|shutil\.move|File\.delete|FileUtils")
-UNDOES = re.compile(r"(-C \S+ )?(clean .*-\w*f|reset .*--hard|(checkout|switch) (.* )?(-f|--force|--|\.)( |$)|restore (?!--staged|-S)|restore .*--worktree)")
 RUN = r"\$\((?:[^()]|\([^()]*\))*+\)|`[^`]*`"  # the pieces of shell text
 VAR = r"\$\{[^}]*\}|\$\w+|\$[@*#?$!-]"
 PART = re.compile(rf"""'[^']*'|"(?:\\.|{RUN}|[^"\\])*+"|{RUN}|{VAR}|\\.""", re.S)
@@ -43,7 +43,8 @@ class NotAllowed(Exception):
 
 
 def within(path, folder):
-    return path == folder or path.startswith(folder.rstrip("/") + "/")
+    path, folder = os.path.normcase(path), os.path.normcase(folder)  # on Windows C:/A is c:\\a
+    return path == folder or path.startswith(folder.rstrip(os.sep) + os.sep)
 
 
 def outside(path, follow):
@@ -78,34 +79,39 @@ class Reader:
 
     def __init__(self, folder):
         self.vars, self.bodies, self.listed, self.plain = {**os.environ, "PWD": folder}, [], None, ""
-        self.found, self.named, self.deleted, self.new = [], set(), set(), set()
+        self.found, self.named, self.deleted, self.new, self.stashed = [], set(), set(), set(), False
+
+    def full(self, text):
+        return os.path.normpath(os.path.join(self.vars["PWD"] or "/", re.sub("^~(?=/|$)", self.vars.get("HOME", "/"), text)))
 
     def paths(self, text):
         out = []
         for one in apart(text):
-            full = os.path.normpath(os.path.join(self.vars["PWD"] or "/", re.sub("^~(?=/|$)", self.vars.get("HOME", "/"), one)))
+            full = self.full(one)
             deep = "**" in full and not outside(full.partition("**")[0], True)
-            out += sorted(glob.glob(full, recursive=deep, include_hidden=deep)) or [full] if re.search(r"[*?\[]", full) else [full]
+            out += sorted(glob.glob(full, recursive=deep, include_hidden=deep or m.s["windows"])) or [full] if re.search(r"[*?\[]", full) else [full]
         return out
 
     def judge(self, verb, text):
         """Something happens to a path of the command; without a verb it is only named."""
-        if text is None or not self.vars["PWD"] and text[:1] not in ("/", "~"):
+        if text is None or not self.vars["PWD"] and text[:1] != "~" and not os.path.isabs(text):
             self.found += [(verb, None)] if verb else []
         elif text and "\n" not in text:
             for path in self.paths(text):
-                self.note(verb, path)
+                self.note(verb, os.path.realpath(path) if verb and text[-1] in "/\\" and os.path.islink(path) else path)  # link/ is what it points to
 
     def note(self, verb, path):
+        if m.s["windows"] and NUL.search(path):
+            return
         full = os.path.join(os.path.realpath(os.path.dirname(path)), os.path.basename(path))
         self.named.add(full)
         self.deleted.update([full] if verb == "delete" else [])
-        if full.startswith("/dev/") or verb == "overwrite" and CACHES.search(full) or not outside(full, verb in ("overwrite", "undo")):
+        if full.startswith("/dev/") or verb == "overwrite" and CACHES.search(full.replace(os.sep, "/")) or not outside(full, verb in ("overwrite", "undo")):
             return
         if os.path.lexists(full):
             self.found += [(verb, full)] if verb else []
         elif verb in ("", "overwrite") and "*" not in full:
-            while not os.path.isdir(os.path.dirname(full)):
+            while os.path.dirname(full) != full and not os.path.isdir(os.path.dirname(full)):
                 full = os.path.dirname(full)
             self.new.add(full)
 
@@ -218,10 +224,51 @@ class Reader:
             for text in "home()" not in code and re.findall(r"""['"]([^'"\n]+)['"]""", code) or [None]:
                 self.judge("delete", text)
         elif name not in m.piece("circle").READS:
-            if name == "git" and UNDOES.match(said):
-                self.judge("undo", args[1] if args[0] == "-C" else ".")
+            if name == "git":
+                self.git(args)
             for path in filter(None, paths):
                 self.judge("", path)
+
+    def git(self, args):
+        """Unsaved work that git throws away: elsewhere always asked about, in the own folder only when there is some."""
+        folder, args = ".", list(args)
+        while args and (args[0] or "?")[0] == "-":
+            folder = args[1] if args[0] == "-C" and args[1:] else folder
+            args = args[2 if args[0] in ("-C", "-c", "--git-dir", "--work-tree") else 1:]
+        verb, args = (args or [""])[0], [arg or "." for arg in args[1:]]  # what is not known may be everything
+        short_ = "".join(arg[1:] for arg in args if re.match(r"-\w", arg))
+        force, sub = "f" in short_ or "--force" in args, next((arg for arg in args if arg[0] != "-"), "")
+        cut = args.index("--") if "--" in args else len(args)
+        known = self.vars["PWD"] and os.path.isdir(self.paths(folder)[0]) and self.paths(folder)[0]
+        there = lambda arg: arg[0] != "-" and (not known or arg[0] == ":" or glob.glob(os.path.join(known, arg)))
+        paths = args[cut + 1:] or [arg for arg in args if there(arg)]
+        source = verb == "restore" and re.search(r"(^| )(-s|--source)", " ".join(args)) or verb == "checkout" and cut < len(args) and cut and args[cut - 1][0] != "-"
+        if verb == "stash":
+            self.stashed = self.stashed or sub not in ("drop", "clear", "list", "show", "pop", "apply", "branch")
+            ask = sub in ("drop", "clear") and (["status", "--porcelain"] if self.stashed else ["stash", "list"])
+        elif verb == "clean":
+            ask = force and "n" not in short_ and "--dry-run" not in args and ["clean", "-n", *args]
+        elif verb == "reset" and "--hard" in args or verb in ("checkout", "switch") and (force or "--discard-changes" in args):
+            ask, source = ["status", "--porcelain", "-uno"], True
+        elif verb == "checkout" and not re.search("[bB]", short_) and paths or verb == "restore" and (not {"--staged", "-S"} & {*args} or {"--worktree", "-W"} & {*args}):
+            ask = ["status", "--porcelain", "-uno", "--", *paths]
+        else:
+            ask, source = verb == "rm" and force and "--cached" not in args and ["status", "--porcelain", "-uno", "--", *paths], True
+        if not ask:
+            return
+        if not known or outside(known, True):
+            return self.judge("undo", folder if known else None)
+        try:
+            done = subprocess.run(["git", "--no-optional-locks", "-c", "core.fsmonitor=false", "-C", known, *ask], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                  timeout=10, process_group=None if m.s["windows"] else 0, creationflags=0x08000000 * m.s["windows"])
+            rows = done.stdout.decode("utf-8", "replace").splitlines()
+        except OSError:
+            return
+        except subprocess.TimeoutExpired:
+            rows = ["?? "]
+        if ask[0] == "status" and "-uno" in ask:  # a file that is only gone comes back; what is staged stays, unless it is taken from elsewhere
+            rows = [row for row in rows if row[:2] not in (" D", "D ") and (source or row[1] != " ")]
+        self.found += [("undo", known)] * bool(rows)
 
     def onto(self, name, flags, *paths):
         """The last path is where the others go: what has the same name there is overwritten."""
@@ -231,7 +278,7 @@ class Reader:
         for source in sources if name == "mv" or "--remove-source" in flags else ():
             self.judge("move", source)
         if "--del" in flags:
-            return self.judge("delete", target)
+            return self.judge("delete", target and target + "/")
         if target is None or not os.path.isdir(self.paths(target)[0]):
             return self.judge("overwrite", target)
         for source in filter(None, sources):
@@ -277,7 +324,7 @@ def path_at(path, fd):
 def look(command, event, args):
     """What a command or a call of Python does to files: a Reader that has gone through it."""
     folder = os.path.join(os.getcwd(), os.fsdecode(args[2])) if event == "subprocess.Popen" and args[2] else os.getcwd()
-    reader = Reader(folder)
+    reader = m.powershell(folder) if m.s["windows"] else Reader(folder)
     if event in ("os.remove", "os.rmdir", "shutil.rmtree"):
         reader.note("delete", path_at(*args[:2]))
     elif event in ("open", "os.truncate"):
@@ -322,19 +369,25 @@ def questions(found, command):
 
 def private(text):
     """True for a command or a path that reads keys: Monolith's own, the known places, and a .env that is there. ls shows only names."""
-    store, user = str(m.s["home"]), os.path.realpath(os.path.expanduser("~"))
-    text = re.sub(r"~(?=/)|\$\{?HOME\b\}?", lambda _: user, re.sub(r"(^|[;&|\n]\s*)ls\s[^;&|\n<>$`]*", r"\1", text))
-    if os.path.realpath(text.split("\0")[0]) == store + "/keys.json" or "keys.json" in text and os.path.realpath(".") == store:
+    store, user, same = str(m.s["home"]), os.path.realpath(os.path.expanduser("~")), os.path.normcase
+    if m.s["windows"]:
+        text, store, user = (one.replace("\\", "/").lower() for one in (text, store, user))
+    own = m.piece("powershell") if m.s["windows"] else m.piece("guard")
+    text = re.sub(r"~(?=/)|(?i:\$\{?(HOME|env:userprofile)\b\}?|%userprofile%)", lambda _: user, re.sub(r"(^|[;&|\n]\s*)(?:ls|dir|gci|get-childitem)\s[^;&|\n<>$`]*", r"\1", text))
+    if same(os.path.realpath(text.split("\0")[0])) == same(store + "/keys.json") or "keys.json" in text and same(os.path.realpath(".")) == same(store):
         return True
-    keys = rf"{re.escape(store)}(/\S*\*|.*keys\.json)|\b(grep|rg|cp|tar|zip|rsync|scp)\b[^;&|]*{re.escape(store)}/?['\"]?(\s|$)"
-    found = SECRET.search(text)
-    return bool(re.search(KINDS[1][1], text) or re.search(keys, text, re.S) or found and os.path.exists(found["path"]))
+    names = lambda word: len(word.split("/")) == len(store.split("/")) + 1 and all(map(fnmatch.fnmatchcase, (store + "/keys.json").split("/"), word.split("/")))
+    if any(names(word) for word in re.findall(r"[^\s'\";|&<>()]+", text)) or re.search(r"-i?name\s+['\"]?keys\S*(.|\n)*(\bxargs\b|-exec|-ok)|(\$\(|`|\bdone\b.*)(.|\n)*-i?name\s+['\"]?keys\.json", text):
+        return True
+    keys = rf"{re.escape(store)}(/\S*\*|.*keys\.json)|\b(grep|rg|cp|tar|zip|rsync|scp|copy|copy-item|sls|select-string|findstr|robocopy|compress-archive)\b[^;&|]*{re.escape(store)}/?['\"]?(\s|$)"
+    found = own.SECRET.search(text)
+    return bool(re.search(own.KINDS[1][1], text) or re.search(keys, text, re.S) or found and os.path.exists(found["path"]))
 
 
 def settled(kind, folder):
     """An answer given before, also for a whole folder above: True, False or None."""
     verb, allowed = kind.split()[0], m.s["agent"]["allowed"]
-    while folder and folder != "/":
+    while folder and folder != os.path.dirname(folder):
         if f"{verb} all of {folder}" in allowed:
             return allowed[f"{verb} all of {folder}"]
         folder = os.path.dirname(folder)
@@ -376,7 +429,7 @@ def need(kind, text, folder=None):
     why = " ".join(str(m.s["local"].item["note"]).split())[:200]
     text += f"\nThe agent's reason: {why}" * bool(why) + f"\nYes counts {UNTIL[until()]}, also for more of this{' in that folder' * bool(folder)}."
     if not m.piece("ask").wait({"text": text, "kind": kind}, lambda: settled(kind, folder)):
-        kind = kind.split(":")[0].replace(folder, short(folder)) if folder else kind.split(":")[0]
+        kind = kind.split(": ")[0].replace(folder, short(folder)) if folder else kind.split(": ")[0]
         refuse(f"The user did not allow this: {kind}. Go on without it, or say what you need and why.", "not allowed: " + kind)
 
 
@@ -391,8 +444,10 @@ def guard(command, event=None, args=()):
         argv = [os.fsdecode(part) for part in args[1] or []]
         shell = len(argv) > 2 and os.path.basename(argv[0]) in SHELLS and argv[1] == "-c"
         command = argv[2].removeprefix("set -o pipefail\n") if shell else shlex.join(argv)
+    windows = m.s["windows"] and m.piece("powershell")
+    command = windows.told(command) if windows else command
     files, reader = event == "open" or event in m.piece("watch").FILES, look(command, event, args)
-    for kind, pattern in KINDS:
+    for kind, pattern in windows.KINDS if windows else KINDS:
         if kind.startswith("change your"):  # a path in quotes counts; a file that is there is asked about below
             hit = re.search(pattern, "> " * files + command) and not (files and os.path.lexists(command))
         else:

@@ -20,4 +20,4 @@ def prompt(agent):
         "you answer, and is done when that says \"live\".", "",
         "The answer is short, plain text, no LaTeX, and contains what was asked for; the user does not see what tools print. The user calls a tool as "
         "/name(\"a.csv\") and drops it with /m.remove(\"name\").", "",
-        "Your tools: " + (", ".join(m.s["tools"]) or "none yet"), f"Folder: {agent['cwd']}"])
+        "Your tools: " + (", ".join(m.s["tools"]) or "none yet"), *m.piece("programs").told(), f"Folder: {agent['cwd']}"])

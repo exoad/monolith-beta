@@ -1,5 +1,5 @@
 """One call of the model, run as one try: started, watched, stopped, and described for the screen."""
-import io, json, linecache, os, signal, sys, threading, time
+import io, json, linecache, os, sys, threading, time
 
 LIMIT = 12000
 
@@ -123,26 +123,33 @@ def endless(item, thread, before, most):
     return did, used - most + 5  # code that catches it is asked again
 
 
+def starting(thread):
+    """True while its code starts another thread or the turn of an agent."""
+    frame = sys._current_frames().get(thread.ident)
+    while frame and (frame.f_globals.get("__name__"), frame.f_code.co_name) not in (("threading", "start"), ("piece.send", "send")):
+        frame = frame.f_back
+    return frame is not None
+
+
 def throw(thread, error):
+    """Raise it there, but not halfway through a start: that turn would count as busy for good, and Python 3.11 may give the
+    error to the new thread instead, for which the old one then waits without end."""
     import ctypes
-    ctypes.pythonapi.PyThreadState_SetAsyncExc(ctypes.c_ulong(thread.ident), ctypes.py_object(error))
+    ident, what, until = ctypes.c_ulong(thread.ident), ctypes.py_object(error), time.monotonic() + 0.5
+    while starting(thread) and time.monotonic() < until:
+        time.sleep(0.001)
+    ctypes.pythonapi.PyThreadState_SetAsyncExc(ident, what)
 
 
 def interrupt(agent, thread, hard):
     """Raise Stopped in the running code and end its commands."""
     throw(thread, Stopped)
-    sign = signal.SIGKILL if hard else signal.SIGTERM
+    own = m.piece("programs")
     for process in list(agent["procs"]):
-        try:
-            os.killpg(process.pid, sign)
-        except OSError:
-            pass
-    for pid, _ in m.piece("programs").table():
-        if pid not in m.s.get("left", ()) and m.piece("programs").users(pid) == (agent is m.s.get("user")):
-            try:
-                os.kill(pid, sign)
-            except OSError:
-                pass
+        own.end(process.pid, hard, True)
+    for pid, _ in own.table():
+        if pid not in m.s.get("left", ()) and own.users(pid) == (agent is m.s.get("user")):
+            own.end(pid, hard)
 
 
 def logged(since):
@@ -235,6 +242,7 @@ def attempt(agent, name, wanted, why=""):
                 break
     if agent["stop"]:
         item["halted"] = True  # for what is left of it: threads, and code that did not end
+        item["result"] = item["result"] or "stopped"  # also when it had not begun
     if log:
         text = logged(since)
         item["output"], item["lines"] = item["output"] + text, item.get("lines", 0) + text.count("\n")

@@ -26,6 +26,11 @@ def middle(found):
 def short(text, cut=False):
     """With cut, long paths lose their middle too."""
     text = str(text or "")
+    if m.s.get("windows"):  # with one stroke, with two as Python writes it, with the other one, or mixed
+        for folder, name in (((m.s.get("agent") or {}).get("cwd") or os.getcwd(), ""), (os.path.expanduser("~"), "~")):
+            here = r"(?:\\{1,2}|/)".join(map(re.escape, folder.split("\\")))
+            text = re.sub(here + r"(\\{1,2}|/)(?=[^\s\"'])", lambda found: name + found[1] if name else "", text, flags=re.I)
+            text = re.sub(here + r"(?![\w.\\/-])", lambda _: name or ".", text, flags=re.I)
     if "/" not in text:
         return text
     cwd = (m.s.get("agent") or {}).get("cwd") or os.getcwd()
