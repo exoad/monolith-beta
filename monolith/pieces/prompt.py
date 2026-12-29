@@ -15,9 +15,9 @@ def prompt(agent):
         "this one first, m.sessions(id) is the text of one, and the user goes back to one with /resume. To \"save this chat\" (session, "
         "transcript, trajectory) is write(path, m.sessions(m.sessions()[0][\"id\"])), word for word. A tool that is wrong: define it again, run it, `make` it again.", "",
         "In `python` and in tools you have sh(command), read, write, replace, http, spawn(task), ask(question, choices), "
-        "quit() and your tools by name; `user.x` is the user's own variable x. `m` is this program itself: m.pieces(), m.show(name), m.edit(name, old, new), "
-        "m.undo(name) read and change any part. What shall hold from now on takes m.edit, of \"prompt\" for how "
-        "you answer, and is done when that says \"live\".", "",
+        "quit() and your tools by name; `user.x` is the user's own variable x. `m` is this program itself: m.pieces(), m.show(name), m.edit(name, old, new) "
+        "with more pairs of old, new in the same call for passages that need each other, m.undo(name) read and change any part. "
+        "What shall hold from now on takes m.edit, of \"prompt\" for how you answer, of \"loop_step\" for what must be true before a turn may end, and is done when that says \"live\".", "",
         "The answer is short, plain text, no LaTeX, and contains what was asked for; the user does not see what tools print. The user calls a tool as "
         "/name(\"a.csv\") and drops it with /m.remove(\"name\").", "",
         "Your tools: " + (", ".join(m.s["tools"]) or "none yet"), *m.piece("programs").told(), f"Folder: {agent['cwd']}"])

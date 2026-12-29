@@ -97,6 +97,11 @@ class Core(unittest.TestCase):
         over.set(), watch.join()
         self.assertEqual(len(seen), 1)
 
+    def test_the_sample_chat_is_in_the_folder_of_the_check(self):
+        self.m.edit("status", '    folder = str(agent.get("cwd") or "")\n', '    folder = str(agent.get("cwd") or "")\n'
+                    '    assert not m.checking() or os.path.samefile(folder, m.s["home"].parent), folder\n')
+        self.assertTrue(self.m._changed("status"))
+
     def test_names_of_models(self):
         m, names = self.m, self.m.piece("config")
         for url, model, name in (("https://api.x.ai/v1", "grok-4.7", "xai/grok-4.7"), ("https://openrouter.ai/api/v1", "anthropic/claude-5", "openrouter/anthropic/claude-5"),
@@ -210,6 +215,31 @@ class Core(unittest.TestCase):
         _, tries = self.play(py("m.edit('loop_step', '    message = reply(agent)', '    message = reply(agent, tax)')"), "ok")
         self.assertEqual(tries[0]["result"], "name 'tax' is not defined")
         self.assertFalse(any(r["changed"] for r in m.pieces()))
+
+    def test_edits_that_need_each_other_go_live_as_one(self):
+        m, before = self.m, self.m.show("loop_step")
+        call = "    message = reply(agent)", "    message = said(agent)"
+        name = "def loop_step(agent):", "def said(agent):\n    m.s['said'] = True\n    return reply(agent)\n\n\ndef loop_step(agent):"
+        with self.assertRaisesRegex(Exception, "name 'said' is not defined"):
+            m.edit("loop_step", *call)
+        self.assertIn("is live", m.edit("loop_step", *call, *name))
+        self.assertEqual(len(m.history("loop_step")), 1)
+        self.play("fine")
+        self.assertTrue(m.s["said"])
+        m.undo("loop_step")
+        self.assertEqual((m.show("loop_step"), m.history("loop_step")), (before, []))
+
+    def test_one_wrong_passage_changes_nothing(self):
+        m, source = self.m, "def fetch():\n    return 1\n"
+        m.define("fetch", source)
+        for texts, why in ((("return 1", "return 2", "return 3", "return 4"), "occurs 0 times in fetch, it must be once: 'return 3'. Nothing was changed"),
+                           (("return 1", "return 2", "return 1", "return 3"), "occurs 0 times in fetch, it must be once: 'return 1'. Nothing was changed"),
+                           (("return 1", "return 2", "def"), "fetch was not changed: the last old text has no new one")):
+            with self.subTest(texts=texts), self.assertRaisesRegex(Exception, re.escape(why)):
+                m.edit("fetch", *texts)
+            self.assertEqual((m.show("fetch"), m.history("fetch"), m.fetch()), (source, [], 1))
+        m.edit("fetch", "return 1", "return 2", "return 2", "return 3")  # the second passage is one that the first has made
+        self.assertEqual((m.fetch(), len(m.history("fetch"))), (3, 1))
 
     def test_broken_store_still_starts(self):
         (self.home / "pieces").mkdir(parents=True)
@@ -910,6 +940,13 @@ class Core(unittest.TestCase):
         with unittest.mock.patch.dict(os.environ, HOME=os.getcwd()):
             run("os.remove('a.txt')"), run("open('b.txt', 'w')")
         self.assertEqual(kinds, [f"delete in {os.path.realpath(os.getcwd())}"])
+
+    def test_a_change_of_the_selfcheck_is_asked_about(self):
+        _, _, run = self.asking(lambda text: False)
+        said, texts = run("m.edit('selfcheck', 'def selfcheck', 'X = 1\\ndef selfcheck')")
+        self.assertEqual(texts, ["Change selfcheck, the part that tests every change before it goes live?"], said)
+        self.assertFalse(self.m._changed("selfcheck"))
+        self.assertEqual(run("m.edit('ask', 'TOOL = True', 'TOOL = True\\nX = 1')")[1], ["Change ask, a part that decides what you are asked about?"])
 
     def test_a_connection_lives_on(self):
         """Each run has a thread of its own. With luck the next one gets the number of the last, and nobody noticed."""

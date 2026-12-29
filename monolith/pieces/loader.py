@@ -270,8 +270,9 @@ class Monolith:
         except Exception as error:
             where = f" (line {error.lineno})" if isinstance(error, SyntaxError) else ""
             raise Refused(f"{name} was not changed: {type(error).__name__}: {error}{where}") from None
-        if name in ("guard", "watch", "ask", "answer") and getattr(self.s["local"], "item", None) and not self.checking():
-            self.piece("guard").need("change " + name, f"Change {name}, a part that decides what you are asked about?")
+        if name in ("guard", "watch", "ask", "answer", "selfcheck") and getattr(self.s["local"], "item", None) and not self.checking():
+            what = "the part that tests every change before it goes live" if name == "selfcheck" else "a part that decides what you are asked about"
+            self.piece("guard").need("change " + name, f"Change {name}, {what}?")
         if name in self.s["base"] and not self.checking():
             self._selfcheck(name, source)
         with self.s["lock"]:
@@ -288,12 +289,17 @@ class Monolith:
                         "error": False}, agent)
         return f"{name} is live" + (f"; the old one is back with m.undo({name!r})" if old is not None else "")
 
-    def edit(self, name, old, new):
-        """Replace one exact passage in a piece's source."""
-        source = self.show(name)
-        if source.count(old) != 1:
-            raise Refused(f"the text to replace occurs {source.count(old)} times in {name}, it must be once")
-        return self.define(name, source.replace(old, new))
+    def edit(self, name, old, new, *more):
+        """Replace one exact passage in a piece's source; further pairs of old, new go live with it as one change."""
+        source, texts = self.show(name), (old, new, *more)
+        if len(texts) % 2:
+            raise Refused(f"{name} was not changed: the last old text has no new one")
+        for old, new in zip(texts[::2], texts[1::2]):
+            if source.count(old) != 1:
+                raise Refused(f"the text to replace occurs {source.count(old)} times in {name}, it must be once"
+                              + f": {old[:60]!r}. Nothing was changed" * bool(more))
+            source = source.replace(old, new)
+        return self.define(name, source)
 
     def undo(self, name):
         """Go back to the version before."""

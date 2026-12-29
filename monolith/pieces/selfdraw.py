@@ -14,7 +14,7 @@ def selfdraw():
     for w, h in ((100, 30), (40, 12), (150, 50)):
         for some in ([], items):
             m.s["ui"] = {}
-            m.s["agent"] = {"id": "sample", "cwd": "/tmp", "model": "sample", "busy": True, "started": time.monotonic() - 3, "percent": 82,
+            m.s["agent"] = {"id": "sample", "cwd": os.getcwd(), "model": "sample", "busy": True, "started": time.monotonic() - 3, "percent": 82,
                             "queue": ["and then this"], "items": some, "question": None}
             for text, ask in (("", None), ("hello\nwörld 日本", {"text": "Go on?", "kind": "sample"}), ("", {"text": "Which?", "kind": "", "choices": ["red", "blue"]}), ("/", None), ("/model ", None), ("/for x in range(3):\n    print(x)", None)):
                 m.s["agent"]["question"] = ask
